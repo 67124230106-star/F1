@@ -1,0 +1,2145 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>APEX F1 - Grand Prix Racing</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,400;0,600;0,700;1,700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #0b0d13;
+            color: #ffffff;
+            font-family: 'Chakra Petch', sans-serif;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        #game-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #0b0d13;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .f1-panel {
+            background: rgba(15, 19, 28, 0.85);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-left: 4px solid #e10600;
+        }
+        .f1-btn {
+            background: linear-gradient(135deg, #e10600 0%, #990000 100%);
+            box-shadow: 0 4px 15px rgba(225, 6, 0, 0.45);
+            transition: all 0.15s ease;
+        }
+        .f1-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(225, 6, 0, 0.7);
+        }
+        .f1-btn:active {
+            transform: scale(0.96);
+        }
+        .start-light {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: #2a0808;
+            border: 2px solid #444;
+            transition: background 0.1s, box-shadow 0.1s;
+        }
+        .start-light.on {
+            background: #ff1e1e;
+            box-shadow: 0 0 18px #ff1e1e, 0 0 35px #ff0000;
+            border-color: #ff9999;
+        }
+        .touch-btn {
+            background: rgba(255, 255, 255, 0.12);
+            border: 2px solid rgba(255, 255, 255, 0.25);
+            backdrop-filter: blur(4px);
+            transition: background 0.1s, transform 0.1s;
+        }
+        .touch-btn:active, .touch-btn.active {
+            background: rgba(225, 6, 0, 0.55);
+            border-color: #ff4d4d;
+            transform: scale(0.94);
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 10px rgba(0, 229, 255, 0.5); }
+            50% { box-shadow: 0 0 22px rgba(0, 229, 255, 0.95); }
+        }
+        .drs-ready {
+            animation: pulseGlow 1s infinite;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <!-- Main Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Top Telemetry HUD -->
+    <div id="hud" class="hidden absolute top-3 left-3 right-3 flex flex-wrap justify-between items-start gap-2 pointer-events-none z-10">
+        <!-- Left: Position & Lap -->
+        <div class="f1-panel rounded-r-xl px-4 py-2 flex items-center gap-4 shadow-lg">
+            <div>
+                <div class="text-[10px] uppercase tracking-widest text-gray-400">อันดับ (POS)</div>
+                <div class="text-2xl sm:text-3xl font-bold italic leading-none">
+                    <span id="hud-pos" class="text-red-500">P10</span><span class="text-sm text-gray-400 font-normal">/10</span>
+                </div>
+            </div>
+            <div class="h-8 w-[1px] bg-white/15"></div>
+            <div>
+                <div class="text-[10px] uppercase tracking-widest text-gray-400">รอบ (LAP)</div>
+                <div class="text-xl sm:text-2xl font-bold leading-none">
+                    <span id="hud-lap">1</span><span class="text-sm text-gray-400">/3</span>
+                </div>
+            </div>
+            <div class="h-8 w-[1px] bg-white/15 hidden sm:block"></div>
+            <div class="hidden sm:block">
+                <div class="text-[10px] uppercase tracking-widest text-gray-400">เวลา (TIME)</div>
+                <div id="hud-time" class="text-xl font-bold font-mono leading-none text-cyan-300">00:00.0</div>
+            </div>
+        </div>
+
+        <!-- Center: F1 Start Lights Sequence -->
+        <div id="lights-container" class="hidden bg-black/90 border-2 border-gray-700 rounded-xl px-4 py-2.5 flex gap-3 shadow-2xl">
+            <div class="start-light" id="light-1"></div>
+            <div class="start-light" id="light-2"></div>
+            <div class="start-light" id="light-3"></div>
+            <div class="start-light" id="light-4"></div>
+            <div class="start-light" id="light-5"></div>
+        </div>
+
+        <!-- Right: Speedometer, Gear, ERS & HP -->
+        <div class="f1-panel rounded-r-xl px-4 py-2 flex items-center gap-4 shadow-lg ml-auto">
+            <div class="flex flex-col items-center min-w-[44px]">
+                <div class="flex items-center gap-1">
+                    <span class="text-[10px] uppercase tracking-widest text-gray-400">เกียร์</span>
+                    <span id="hud-trans-mode" class="text-[8px] font-bold px-1 rounded bg-white/10 text-amber-300">AUTO</span>
+                </div>
+                <div id="hud-gear" class="text-2xl sm:text-3xl font-bold text-amber-400 leading-none text-center">N</div>
+                <div class="w-11 h-1.5 bg-gray-800 rounded-full overflow-hidden mt-1 border border-white/10">
+                    <div id="hud-rpm" class="h-full bg-emerald-400 transition-all duration-75" style="width: 0%;"></div>
+                </div>
+            </div>
+            <div class="h-8 w-[1px] bg-white/15"></div>
+            <div class="text-right min-w-[72px]">
+                <div class="text-[10px] uppercase tracking-widest text-gray-400">KM/H</div>
+                <div id="hud-speed" class="text-2xl sm:text-3xl font-bold italic leading-none text-white">0</div>
+            </div>
+            <div class="h-8 w-[1px] bg-white/15"></div>
+            <div class="flex flex-col items-end">
+                <div class="flex items-center gap-1.5 mb-1">
+                    <span id="drs-badge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-600">DRS</span>
+                    <span class="text-[10px] text-gray-400">ERS</span>
+                </div>
+                <div class="w-20 sm:w-24 h-2 bg-gray-800 rounded-full overflow-hidden border border-white/15 mb-1">
+                    <div id="hud-ers" class="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-75" style="width: 100%;"></div>
+                </div>
+                <div class="flex items-center gap-1.5 w-full justify-between">
+                    <span class="text-[9px] font-bold text-rose-400">HP <span id="hud-hp-text">100</span></span>
+                    <div class="w-16 sm:w-20 h-2 bg-gray-800 rounded-full overflow-hidden border border-white/15">
+                        <div id="hud-hp" class="h-full bg-gradient-to-r from-emerald-400 to-lime-400 transition-all duration-100" style="width: 100%;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Circuit Minimap & 10-Car Timing Tower (Left Side) -->
+    <div id="minimap-panel" class="hidden absolute top-20 left-3 z-10 pointer-events-none flex flex-col gap-2">
+        <div class="f1-panel rounded-r-xl p-2.5 shadow-lg w-36 sm:w-44">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-[9px] uppercase tracking-widest text-gray-400 font-bold">🗺️ แผนที่สนาม</span>
+                <span id="lap-status-badge" class="text-[9px] font-bold text-emerald-400">LAP 1/3</span>
+            </div>
+            <canvas id="minimapCanvas" width="160" height="120" class="w-full h-24 sm:h-28 rounded bg-black/40 border border-white/10"></canvas>
+            <div class="flex justify-between items-center mt-1 text-[9px] text-gray-400">
+                <span class="flex items-center gap-1"><span class="inline-block w-2 h-2 rounded-full bg-amber-400"></span> คุณ</span>
+                <span class="flex items-center gap-1"><span class="inline-block w-2 h-2 bg-white border border-black"></span> เส้นชัย</span>
+            </div>
+        </div>
+
+        <!-- Compact F1 Driver Tower (All 9 Rivals + Player) -->
+        <div class="hidden md:block f1-panel rounded-r-xl px-2.5 py-2 shadow-lg w-44">
+            <div class="text-[9px] uppercase tracking-widest text-gray-400 font-bold mb-1">อันดับสด (LIVE POS)</div>
+            <div id="timing-tower" class="space-y-0.5 text-[10px] font-mono leading-tight"></div>
+        </div>
+    </div>
+
+    <!-- Sound Toggle & Camera View Buttons (Top Right below HUD) -->
+    <div id="top-right-controls" class="hidden absolute top-20 right-3 z-20 flex flex-col sm:flex-row gap-2">
+        <button id="camera-toggle" class="bg-black/65 hover:bg-black/85 border border-white/25 rounded-lg px-3 py-1.5 text-xs font-semibold text-amber-300 flex items-center gap-1.5 cursor-pointer shadow-lg">
+            <span>🎥</span> <span id="camera-text">มุมมอง: T-CAM (1/3)</span>
+        </button>
+        <button id="sound-toggle" class="bg-black/65 hover:bg-black/85 border border-white/25 rounded-lg px-3 py-1.5 text-xs font-semibold text-gray-200 flex items-center gap-1.5 cursor-pointer shadow-lg">
+            <span id="sound-icon">🔊</span> <span id="sound-text">เสียง: เปิด</span>
+        </button>
+    </div>
+
+    <!-- Mobile / Touch On-Screen Controls -->
+    <div id="touch-controls" class="hidden absolute bottom-4 left-4 right-4 flex justify-between items-end z-20 pointer-events-none">
+        <!-- Steering Left / Right -->
+        <div class="flex gap-3 pointer-events-auto">
+            <button id="btn-left" class="touch-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center text-2xl font-bold shadow-lg">◀</button>
+            <button id="btn-right" class="touch-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center text-2xl font-bold shadow-lg">▶</button>
+        </div>
+
+        <!-- Manual Gear Shift Buttons (Shown only in Manual Mode) -->
+        <div id="manual-touch-gears" class="hidden flex gap-2 pointer-events-auto">
+            <button id="btn-shift-down" class="touch-btn px-3 h-14 rounded-xl flex flex-col items-center justify-center text-xs font-bold border-amber-400/50 text-amber-300 shadow-lg">
+                <span>เกียร์ -</span>
+                <span class="text-[9px] opacity-80">DOWN [Q]</span>
+            </button>
+            <button id="btn-shift-up" class="touch-btn px-3 h-14 rounded-xl flex flex-col items-center justify-center text-xs font-bold border-emerald-400/50 text-emerald-300 shadow-lg">
+                <span>เกียร์ +</span>
+                <span class="text-[9px] opacity-80">UP [E]</span>
+            </button>
+        </div>
+
+        <!-- Pedals & DRS -->
+        <div class="flex gap-2.5 items-end pointer-events-auto">
+            <button id="btn-drs" class="touch-btn px-3 h-14 rounded-xl flex flex-col items-center justify-center text-xs font-bold border-cyan-400/50 text-cyan-300 shadow-lg">
+                <span>⚡ DRS</span>
+                <span class="text-[9px] opacity-75">BOOST</span>
+            </button>
+            <button id="btn-brake" class="touch-btn w-14 h-16 sm:w-16 sm:h-20 rounded-2xl flex flex-col items-center justify-center text-xs font-bold text-red-400 shadow-lg">
+                <span>เบรก</span>
+                <span class="text-[10px]">BRAKE</span>
+            </button>
+            <button id="btn-gas" class="touch-btn w-16 h-20 sm:w-20 sm:h-24 rounded-2xl flex flex-col items-center justify-center text-sm font-bold text-emerald-400 border-emerald-400/40 shadow-lg">
+                <span>คันเร่ง</span>
+                <span class="text-[10px]">GAS</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Start Menu Overlay -->
+    <div id="menu-screen" class="absolute inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-30 overflow-y-auto">
+        <div class="max-w-xl w-full bg-[#121622] border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden my-auto">
+            <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-red-600 via-red-500 to-amber-500"></div>
+            
+            <div class="flex items-center gap-2 text-red-500 font-bold tracking-widest text-xs uppercase mb-0.5">
+                <span>🏁 WORLD CHAMPIONSHIP SERIES</span>
+            </div>
+            <h1 class="text-3xl sm:text-4xl font-bold italic tracking-tight text-white mb-1">
+                APEX <span class="text-red-600">F1</span> GRAND PRIX
+            </h1>
+            <p class="text-gray-300 text-xs sm:text-sm mb-3">
+                เลือกรถแข่งที่มีความสามารถเฉพาะตัว เลือกสนามแข่ง และรักษา HP รถให้รอดจนเข้าเส้นชัย!
+            </p>
+
+            <!-- Track / Stage Selector (3 Tracks) -->
+            <div class="mb-3">
+                <label class="block text-[11px] uppercase tracking-wider text-gray-400 mb-1.5">เลือกสนามแข่ง (Select Circuit - 3 ด่าน)</label>
+                <div class="grid grid-cols-3 gap-2" id="track-selector">
+                    <button type="button" data-track="monza" class="track-btn active border-2 border-cyan-400 bg-cyan-950/40 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="text-xs font-bold text-white">🇮🇹 ด่าน 1: Monza</div>
+                        <div class="text-[10px] text-cyan-300">ทางตรงความเร็วสูง</div>
+                    </button>
+                    <button type="button" data-track="monaco" class="track-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="text-xs font-bold text-white">🇲🇨 ด่าน 2: Monaco</div>
+                        <div class="text-[10px] text-purple-300">สตรีทไนท์ โค้งเทคนิค</div>
+                    </button>
+                    <button type="button" data-track="suzuka" class="track-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="text-xs font-bold text-white">🇯🇵 ด่าน 3: Suzuka</div>
+                        <div class="text-[10px] text-amber-300">ภูเขาโค้ง S สุดโหด</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Team Livery & Car Ability Selector -->
+            <div class="mb-3">
+                <label class="block text-[11px] uppercase tracking-wider text-gray-400 mb-1.5">เลือกรถและสกิลพิเศษ (Select Car & Ability)</label>
+                <div class="grid grid-cols-2 gap-2" id="team-selector">
+                    <button type="button" data-car="scuderia" data-color="#e10600" data-accent="#ffffff" class="team-btn active border-2 border-red-500 bg-red-950/40 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="flex items-center justify-between mb-0.5">
+                            <span class="text-xs font-bold text-white">Scuderia Red</span>
+                            <span class="w-5 h-2.5 rounded-sm bg-[#e10600] border border-white/40"></span>
+                        </div>
+                        <div class="text-[10px] text-red-300 font-semibold">⚡ ความเร็วสูงสุด +6% | HP 100</div>
+                    </button>
+                    <button type="button" data-car="silver" data-color="#00d2be" data-accent="#111111" class="team-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="flex items-center justify-between mb-0.5">
+                            <span class="text-xs font-bold text-white">Silver Arrow</span>
+                            <span class="w-5 h-2.5 rounded-sm bg-[#00d2be] border border-white/40"></span>
+                        </div>
+                        <div class="text-[10px] text-teal-300 font-semibold">🛡️ เกราะแกร่ง HP 135 | ชนแรง</div>
+                    </button>
+                    <button type="button" data-car="oracle" data-color="#1e41ff" data-accent="#ff1e1e" class="team-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="flex items-center justify-between mb-0.5">
+                            <span class="text-xs font-bold text-white">Oracle Blue</span>
+                            <span class="w-5 h-2.5 rounded-sm bg-[#1e41ff] border border-white/40"></span>
+                        </div>
+                        <div class="text-[10px] text-blue-300 font-semibold">🌀 เข้าโค้งหนึบ + ออกตัวไว | HP 110</div>
+                    </button>
+                    <button type="button" data-car="papaya" data-color="#ff8000" data-accent="#111111" class="team-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-2 text-left cursor-pointer transition">
+                        <div class="flex items-center justify-between mb-0.5">
+                            <span class="text-xs font-bold text-white">Papaya GP</span>
+                            <span class="w-5 h-2.5 rounded-sm bg-[#ff8000] border border-white/40"></span>
+                        </div>
+                        <div class="text-[10px] text-amber-300 font-semibold">🔋 ชาร์จ DRS เร็ว x2 | HP 105</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Difficulty Selector (Easy / Normal / Hard) -->
+            <div class="mb-3">
+                <label class="block text-[11px] uppercase tracking-wider text-gray-400 mb-1.5">ระดับความยาก (Difficulty Mode)</label>
+                <div class="grid grid-cols-3 gap-2" id="difficulty-selector">
+                    <button type="button" data-diff="easy" class="diff-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-1.5 text-center cursor-pointer transition">
+                        <div class="text-xs font-bold text-emerald-400">🟢 โหมดง่าย</div>
+                        <div class="text-[10px] text-gray-400">ขับสบาย แซงง่าย</div>
+                    </button>
+                    <button type="button" data-diff="normal" class="diff-btn active border-2 border-amber-400 bg-amber-950/40 rounded-xl p-1.5 text-center cursor-pointer transition">
+                        <div class="text-xs font-bold text-amber-300">🟡 ปานกลาง</div>
+                        <div class="text-[10px] text-gray-300">ความเร็วสูสี</div>
+                    </button>
+                    <button type="button" data-diff="hard" class="diff-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-1.5 text-center cursor-pointer transition">
+                        <div class="text-xs font-bold text-red-400">🔴 โหมดยาก</div>
+                        <div class="text-[10px] text-gray-400">AI ดุดัน ระดับโปร</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Transmission / Gear Shift Mode Selector -->
+            <div class="mb-3">
+                <label class="block text-[11px] uppercase tracking-wider text-gray-400 mb-1.5">ระบบเกียร์ (Transmission Mode)</label>
+                <div class="grid grid-cols-2 gap-2" id="gear-mode-selector">
+                    <button type="button" data-trans="auto" class="trans-btn active border-2 border-emerald-400 bg-emerald-950/40 rounded-xl p-1.5 text-left cursor-pointer transition">
+                        <div class="text-xs font-bold text-emerald-300">⚙️ เกียร์ออโต้ (AUTO)</div>
+                        <div class="text-[10px] text-gray-300">เปลี่ยนเกียร์ให้อัตโนมัติ 1-8</div>
+                    </button>
+                    <button type="button" data-trans="manual" class="trans-btn border border-white/15 bg-white/5 hover:bg-white/10 rounded-xl p-1.5 text-left cursor-pointer transition">
+                        <div class="text-xs font-bold text-amber-300">🕹️ สับเกียร์เอง (MANUAL)</div>
+                        <div class="text-[10px] text-gray-400">กด E / Q สับเกียร์ 1-8 (+อัตราเร่ง)</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Controls Info -->
+            <div class="bg-black/40 rounded-xl p-2.5 mb-4 border border-white/10 text-[11px] text-gray-300 space-y-1">
+                <div class="flex justify-between">
+                    <span>เร่ง / เบรก / เลี้ยว:</span>
+                    <span class="text-amber-400 font-semibold">W A S D หรือ ปุ่มลูกศร</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>สับเกียร์ขึ้น-ลง (โหมด Manual):</span>
+                    <span class="text-emerald-400 font-semibold">ปุ่ม E (เกียร์+) / ปุ่ม Q (เกียร์-)</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>เปิด DRS บูสต์ / สลับกล้อง 3 มุม:</span>
+                    <span class="text-cyan-400 font-semibold">Spacebar / ปุ่ม C</span>
+                </div>
+            </div>
+
+            <button id="start-btn" class="f1-btn w-full py-3.5 rounded-xl font-bold text-lg tracking-wider uppercase text-white cursor-pointer">
+                เริ่มการแข่งขัน (LIGHTS OUT!)
+            </button>
+        </div>
+    </div>
+
+    <!-- Finish / Podium Result Overlay -->
+    <div id="result-screen" class="hidden absolute inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-30">
+        <div class="max-w-md w-full bg-[#121622] border border-white/15 rounded-2xl p-6 sm:p-8 text-center shadow-2xl relative overflow-hidden">
+            <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-400 via-red-500 to-amber-400"></div>
+            
+            <div id="result-badge" class="inline-block px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40 mb-2">
+                🏆 CHECKERED FLAG • โหมดปานกลาง
+            </div>
+            <h2 id="result-title" class="text-3xl sm:text-4xl font-bold italic text-white mb-1">เข้าเส้นชัยอันดับ P1!</h2>
+            <p id="result-subtitle" class="text-gray-400 text-sm mb-6">ยอดเยี่ยม! คุณคว้าแชมป์สนามนี้ได้สำเร็จ</p>
+
+            <div class="grid grid-cols-2 gap-3 bg-black/40 rounded-xl p-4 border border-white/10 mb-6">
+                <div>
+                    <div class="text-xs text-gray-400">อันดับสุดท้าย</div>
+                    <div id="res-pos" class="text-2xl font-bold text-red-500">P1 / 10</div>
+                </div>
+                <div>
+                    <div class="text-xs text-gray-400">เวลารวม 3 รอบ</div>
+                    <div id="res-time" class="text-2xl font-bold font-mono text-cyan-300">01:24.5</div>
+                </div>
+                <div>
+                    <div class="text-xs text-gray-400">รอบที่เร็วที่สุด</div>
+                    <div id="res-best-lap" class="text-lg font-bold font-mono text-emerald-400">00:27.2</div>
+                </div>
+                <div>
+                    <div class="text-xs text-gray-400">ความเร็วสูงสุด</div>
+                    <div id="res-top-speed" class="text-lg font-bold text-amber-400">342 KM/H</div>
+                </div>
+            </div>
+
+            <button id="restart-btn" class="f1-btn w-full py-3.5 rounded-xl font-bold text-lg tracking-wider uppercase text-white cursor-pointer">
+                แข่งอีกครั้ง (RACE AGAIN)
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * APEX F1: GRAND PRIX RACING ENGINE
+ * Pseudo-3D Road Projection Engine with AI Rivals, Starting Grid, Car Collisions, and Tone.js Sound Synthesis
+ */
+
+// --- DOM Elements ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const minimapCanvas = document.getElementById('minimapCanvas');
+const minimapCtx = minimapCanvas.getContext('2d');
+
+const menuScreen = document.getElementById('menu-screen');
+const resultScreen = document.getElementById('result-screen');
+const hud = document.getElementById('hud');
+const minimapPanel = document.getElementById('minimap-panel');
+const timingTower = document.getElementById('timing-tower');
+const lapStatusBadge = document.getElementById('lap-status-badge');
+const lightsContainer = document.getElementById('lights-container');
+const touchControls = document.getElementById('touch-controls');
+const topRightControls = document.getElementById('top-right-controls');
+const cameraToggleBtn = document.getElementById('camera-toggle');
+const cameraText = document.getElementById('camera-text');
+const soundToggleBtn = document.getElementById('sound-toggle');
+
+// HUD Readouts
+const hudPos = document.getElementById('hud-pos');
+const hudLap = document.getElementById('hud-lap');
+const hudTime = document.getElementById('hud-time');
+const hudGear = document.getElementById('hud-gear');
+const hudTransMode = document.getElementById('hud-trans-mode');
+const hudRpm = document.getElementById('hud-rpm');
+const manualTouchGears = document.getElementById('manual-touch-gears');
+const hudSpeed = document.getElementById('hud-speed');
+const hudErs = document.getElementById('hud-ers');
+const hudHp = document.getElementById('hud-hp');
+const hudHpText = document.getElementById('hud-hp-text');
+const drsBadge = document.getElementById('drs-badge');
+
+// --- Game Configuration & Constants ---
+const FPS = 60;
+const STEP = 1 / FPS;
+const ROAD_WIDTH = 2000;
+const SEGMENT_LENGTH = 200;
+const RUMBLE_LENGTH = 3;
+const LANES = 3;
+const FIELD_OF_VIEW = 100;
+const CAMERA_HEIGHT = 1050;
+const CAMERA_DEPTH = 1 / Math.tan((FIELD_OF_VIEW / 2) * Math.PI / 180);
+const DRAW_DISTANCE = 260;
+const TOTAL_LAPS = 3;
+
+// 3 Camera Views Configuration
+const CAR_SCALE_FACTOR = 0.00105; // Shared realistic F1 car scale relative to road width
+const CAMERA_MODES = [
+    { id: 'TCAM', label: 'T-CAM (1/3)', height: 1050, playerZOffset: 1260 },
+    { id: 'COCKPIT', label: 'COCKPIT (2/3)', height: 640, playerZOffset: 900 },
+    { id: 'CHASE', label: 'FAR CHASE (3/3)', height: 1550, playerZOffset: 2020 }
+];
+let currentCameraIndex = 0;
+
+// Game State
+let gameState = 'MENU'; // MENU, COUNTDOWN, RACING, FINISHED
+let playerColor = '#e10600';
+let playerAccent = '#ffffff';
+let currentCarId = 'scuderia';
+let currentTrackId = 'monza';
+let currentDifficulty = 'normal';
+let transmissionMode = 'auto'; // 'auto' or 'manual'
+let currentGear = 1;
+let engineRpm = 0; // 0.0 to 1.0
+
+const CAR_SPECS = {
+    scuderia: {
+        name: 'Scuderia Red',
+        maxHp: 100,
+        speedMult: 1.06,
+        accelMult: 1.03,
+        gripMult: 1.0,
+        ersRegenMult: 1.0,
+        ramDamageMult: 1.0,
+        armorMult: 1.0
+    },
+    silver: {
+        name: 'Silver Arrow',
+        maxHp: 135,
+        speedMult: 1.0,
+        accelMult: 1.0,
+        gripMult: 1.02,
+        ersRegenMult: 1.0,
+        ramDamageMult: 1.45,
+        armorMult: 0.72
+    },
+    oracle: {
+        name: 'Oracle Blue',
+        maxHp: 110,
+        speedMult: 1.02,
+        accelMult: 1.16,
+        gripMult: 1.24,
+        ersRegenMult: 1.1,
+        ramDamageMult: 1.05,
+        armorMult: 0.92
+    },
+    papaya: {
+        name: 'Papaya GP',
+        maxHp: 105,
+        speedMult: 1.03,
+        accelMult: 1.06,
+        gripMult: 1.08,
+        ersRegenMult: 2.0,
+        ramDamageMult: 1.0,
+        armorMult: 0.95
+    }
+};
+
+const TRACK_CONFIGS = {
+    monza: {
+        name: '🇮🇹 Monza High-Speed GP',
+        skyTop: '#091326',
+        skyMid: '#1d3b66',
+        skyHorizon: '#e87a48',
+        grassDark: '#153b24',
+        grassLight: '#1b472c',
+        roadDark: '#252830',
+        roadLight: '#2c303a'
+    },
+    monaco: {
+        name: '🇲🇨 Monaco Night Street',
+        skyTop: '#03050c',
+        skyMid: '#0b132b',
+        skyHorizon: '#1c2541',
+        grassDark: '#161a24',
+        grassLight: '#1f2433',
+        roadDark: '#1b1e26',
+        roadLight: '#222630'
+    },
+    suzuka: {
+        name: '🇯🇵 Suzuka Mountain GP',
+        skyTop: '#0f2038',
+        skyMid: '#2b5876',
+        skyHorizon: '#f4a261',
+        grassDark: '#1b4332',
+        grassLight: '#2d6a4f',
+        roadDark: '#262932',
+        roadLight: '#2f333e'
+    }
+};
+
+const DIFFICULTY_SETTINGS = {
+    easy: {
+        label: '🟢 โหมดง่าย (EASY)',
+        aiSpeedMult: 0.87,
+        aiAccelMult: 0.85,
+        aiDrsBonus: 0.06,
+        curveForceMult: 0.34,
+        ersRegenMult: 1.5,
+        botMaxHp: 85
+    },
+    normal: {
+        label: '🟡 โหมดปานกลาง (NORMAL)',
+        aiSpeedMult: 1.0,
+        aiAccelMult: 1.0,
+        aiDrsBonus: 0.13,
+        curveForceMult: 0.48,
+        ersRegenMult: 1.0,
+        botMaxHp: 100
+    },
+    hard: {
+        label: '🔴 โหมดยาก (HARD PRO)',
+        aiSpeedMult: 1.045,
+        aiAccelMult: 1.15,
+        aiDrsBonus: 0.16,
+        curveForceMult: 0.58,
+        ersRegenMult: 0.75,
+        botMaxHp: 120
+    }
+};
+
+let segments = [];
+let cars = [];
+let trackLength = 0;
+let minimapPoints = [];
+let minimapBounds = { minX: 0, maxX: 1, minY: 0, maxY: 1 };
+
+// Player Physics & Telemetry
+let position = 0;
+let playerX = 0.28; // P10 grid slot on the right side
+let speed = 0;
+let playerHp = 100;
+let playerMaxHp = 100;
+const maxSpeed = SEGMENT_LENGTH / STEP; // ~12000 units/sec -> mapped to ~340 km/h
+const drsMaxSpeed = maxSpeed * 1.13;     // ~385 km/h with DRS
+const accel = maxSpeed / 5.2;
+const breaking = -maxSpeed * 1.1;
+const decel = -maxSpeed / 5.0;
+const offRoadDecel = -maxSpeed / 2.2;
+const offRoadLimit = maxSpeed / 3.8;
+
+// Race Stats
+let currentLap = 1;
+let totalDistance = 0;
+let raceTime = 0;
+let currentLapTime = 0;
+let bestLapTime = Infinity;
+let topSpeedRecorded = 0;
+let ersCharge = 100;
+let drsActive = false;
+let steerAngle = 0;
+let cameraShake = 0;
+let sparks = [];
+let collisionCooldown = 0;
+
+// Input State
+const keys = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    drs: false
+};
+
+// --- Tone.js Audio Engine ---
+let soundEnabled = true;
+let audioInitialized = false;
+let engineOsc = null;
+let engineGain = null;
+let engineFilter = null;
+
+async function initAudio() {
+    if (audioInitialized) return;
+    try {
+        await Tone.start();
+        engineFilter = new Tone.Filter(180, 'lowpass').toDestination();
+        engineGain = new Tone.Gain(0).connect(engineFilter);
+        engineOsc = new Tone.Oscillator({
+            type: 'sawtooth',
+            frequency: 65
+        }).connect(engineGain);
+        engineOsc.start();
+        audioInitialized = true;
+    } catch (e) {
+        console.warn('Audio init skipped:', e);
+    }
+}
+
+function updateEngineSound() {
+    if (!audioInitialized || !soundEnabled || gameState === 'MENU' || gameState === 'FINISHED') {
+        if (engineGain) engineGain.gain.rampTo(0, 0.1);
+        return;
+    }
+    const speedRatio = Math.max(0, speed / maxSpeed);
+    const rpmFactor = Math.max(0.1, engineRpm);
+    const baseFreq = 65 + rpmFactor * 130 + (drsActive ? 28 : 0);
+
+    engineOsc.frequency.rampTo(baseFreq, 0.05);
+    engineFilter.frequency.rampTo(180 + speedRatio * 950, 0.05);
+    engineGain.gain.rampTo(gameState === 'COUNTDOWN' ? 0.04 : 0.08 + speedRatio * 0.07, 0.05);
+}
+
+function playShiftSound() {
+    if (!audioInitialized || !soundEnabled) return;
+    try {
+        const synth = new Tone.MembraneSynth({
+            pitchDecay: 0.02,
+            octaves: 2,
+            envelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.02 }
+        }).toDestination();
+        synth.volume.value = -8;
+        synth.triggerAttackRelease('G2', '32n');
+    } catch (e) {}
+}
+
+function playBeep(freq = 520, duration = 0.12, type = 'sine') {
+    if (!audioInitialized || !soundEnabled) return;
+    try {
+        const osc = new Tone.Oscillator(freq, type).toDestination();
+        osc.volume.value = -12;
+        osc.start();
+        osc.stop(`+${duration}`);
+    } catch (e) {}
+}
+
+function playCrashSound(intensity = 1) {
+    if (!audioInitialized || !soundEnabled) return;
+    try {
+        const noise = new Tone.NoiseSynth({
+            noise: { type: 'white' },
+            envelope: { attack: 0.005, decay: 0.16 * intensity, sustain: 0, release: 0.05 }
+        }).toDestination();
+        noise.volume.value = -6;
+        noise.triggerAttackRelease('16n');
+    } catch (e) {}
+}
+
+function shiftUp() {
+    if (transmissionMode !== 'manual' || gameState !== 'RACING') return;
+    if (currentGear < 8) {
+        currentGear++;
+        playShiftSound();
+    }
+}
+
+function shiftDown() {
+    if (transmissionMode !== 'manual' || gameState !== 'RACING') return;
+    if (currentGear > 1) {
+        currentGear--;
+        playShiftSound();
+    }
+}
+
+function addSegment(curve, y) {
+    const n = segments.length;
+    const prevY = n > 0 ? segments[n - 1].p2.world.y : 0;
+    segments.push({
+        index: n,
+        p1: { world: { y: prevY, z: n * SEGMENT_LENGTH }, camera: {}, screen: {} },
+        p2: { world: { y: y, z: (n + 1) * SEGMENT_LENGTH }, camera: {}, screen: {} },
+        curve: curve,
+        sprites: [],
+        cars: [],
+        color: Math.floor(n / RUMBLE_LENGTH) % 2 ? 'dark' : 'light'
+    });
+}
+
+function easeIn(a, b, percent) {
+    return a + (b - a) * Math.pow(percent, 2);
+}
+
+function easeOut(a, b, percent) {
+    return a + (b - a) * (1 - Math.pow(1 - percent, 2));
+}
+
+function easeInOut(a, b, percent) {
+    return a + (b - a) * ((-Math.cos(percent * Math.PI) / 2) + 0.5);
+}
+
+function addRoad(enter, hold, leave, curve, y) {
+    const startY = segments.length > 0 ? segments[segments.length - 1].p2.world.y : 0;
+    const endY = startY + (y * SEGMENT_LENGTH);
+    const total = enter + hold + leave;
+    for (let n = 0; n < enter; n++) {
+        addSegment(easeIn(0, curve, n / enter), easeInOut(startY, endY, n / total));
+    }
+    for (let n = 0; n < hold; n++) {
+        addSegment(curve, easeInOut(startY, endY, (enter + n) / total));
+    }
+    for (let n = 0; n < leave; n++) {
+        addSegment(easeInOut(curve, 0, n / leave), easeInOut(startY, endY, (enter + hold + n) / total));
+    }
+}
+
+function buildTrack() {
+    segments = [];
+    if (currentTrackId === 'monaco') {
+        // Monaco Street Circuit: Technical Corners & Harbor Chicane
+        addRoad(20, 45, 20, 0, 0);
+        addRoad(18, 30, 18, 3.6, 18);
+        addRoad(15, 25, 15, -3.8, 22);
+        addRoad(15, 20, 15, 4.2, -15);
+        addRoad(15, 20, 15, -4.2, -25);
+        addRoad(20, 45, 20, 0, 0);
+        addRoad(16, 28, 16, 3.4, 12);
+        addRoad(16, 28, 16, -3.4, -12);
+        addRoad(20, 40, 20, 2.5, 0);
+        addRoad(20, 50, 20, 0, 0);
+    } else if (currentTrackId === 'suzuka') {
+        // Suzuka Mountain GP: S-Curves, Elevation Climbs & 130R
+        addRoad(25, 55, 25, 0, 0);
+        addRoad(16, 24, 16, 2.8, 18);
+        addRoad(14, 22, 14, -3.1, 20);
+        addRoad(14, 22, 14, 3.2, 15);
+        addRoad(14, 22, 14, -3.0, -12);
+        addRoad(20, 35, 20, -3.8, -28);
+        addRoad(25, 50, 25, 0, 12);
+        addRoad(18, 35, 18, 3.5, -25);
+        addRoad(18, 30, 18, -2.6, 0);
+        addRoad(20, 50, 20, 0, 0);
+    } else {
+        // Monza High-Speed GP: Long Straights & Fast Chicanes
+        addRoad(25, 70, 25, 0, 0);
+        addRoad(18, 35, 18, 2.4, 12);
+        addRoad(14, 20, 14, -3.2, 0);
+        addRoad(14, 20, 14, 3.2, -12);
+        addRoad(25, 65, 25, 0, 18);
+        addRoad(20, 42, 20, 3.5, -18);
+        addRoad(22, 50, 22, -2.5, 10);
+        addRoad(20, 45, 20, 2.8, -10);
+        addRoad(25, 60, 25, 0, 0);
+    }
+
+    trackLength = segments.length * SEGMENT_LENGTH;
+
+    // Add F1 Circuit Scenery & Trackside Structures
+    for (let i = 0; i < segments.length; i++) {
+        // Start / Finish Gantry Banner & Checkered Flags
+        if (i === 1) {
+            segments[i].sprites.push({ source: 'finish_gantry', offset: 0 });
+            segments[i].sprites.push({ source: 'race_control_tower', offset: -1.48 });
+        }
+
+        // Pit Lane Garages, Paddock Building & Main Grandstands along Main Straight
+        if (i >= 4 && i <= 74 && i % 7 === 0) {
+            segments[i].sprites.push({ source: 'pit_garage', offset: -1.58 });
+            segments[i].sprites.push({ source: 'grandstand', offset: 1.58 });
+        }
+
+        // Sponsor Overpass Bridges around the circuit
+        if (i === 115 || i === 230 || i === 340 || i === 430) {
+            segments[i].sprites.push({ source: 'sponsor_bridge', offset: 0 });
+        }
+
+        // Continuous F1 Circuit Grandstands & VIP Hospitality Suites around Corners
+        if (i > 80 && i % 16 === 0) {
+            segments[i].sprites.push({ source: 'grandstand', offset: -1.62 });
+            segments[i].sprites.push({ source: 'grandstand', offset: 1.62 });
+        }
+
+        // Trackside Stadium Floodlights, Catch Fencing & Distance Boards
+        if (i % 8 === 0 && i > 4) {
+            segments[i].sprites.push({ source: 'floodlight', offset: -1.28 });
+            segments[i].sprites.push({ source: 'floodlight', offset: 1.28 });
+        }
+        if (i % 10 === 3) {
+            segments[i].sprites.push({ source: 'f1_board', offset: -1.20 });
+            segments[i].sprites.push({ source: 'f1_board', offset: 1.20 });
+        }
+    }
+
+    buildMinimapGeometry();
+}
+
+function buildMinimapGeometry() {
+    minimapPoints = [];
+    let x = 0;
+    let y = 0;
+    let angle = -Math.PI / 2;
+    let minX = 0, maxX = 0, minY = 0, maxY = 0;
+
+    for (let i = 0; i < segments.length; i++) {
+        minimapPoints.push({ x, y });
+        angle += segments[i].curve * 0.018;
+        x += Math.cos(angle) * 4;
+        y += Math.sin(angle) * 4;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+    }
+
+    minimapBounds = {
+        minX,
+        maxX: Math.max(maxX, minX + 1),
+        minY,
+        maxY: Math.max(maxY, minY + 1)
+    };
+}
+
+// --- Rival Cars Setup (9 AI Cars on Starting Grid) ---
+const RIVAL_TEAMS = [
+    { code: 'VER', color: '#1e41ff', accent: '#ff1e1e', gridZ: 2700, offset: -0.32, pace: 1.005 },
+    { code: 'LEC', color: '#e10600', accent: '#ffffff', gridZ: 2520, offset:  0.32, pace: 1.000 },
+    { code: 'NOR', color: '#ff8000', accent: '#111111', gridZ: 2340, offset: -0.32, pace: 0.996 },
+    { code: 'HAM', color: '#00d2be', accent: '#111111', gridZ: 2160, offset:  0.32, pace: 0.992 },
+    { code: 'PIA', color: '#ff8000', accent: '#ffffff', gridZ: 1980, offset: -0.32, pace: 0.988 },
+    { code: 'SAI', color: '#e10600', accent: '#ffeb3b', gridZ: 1800, offset:  0.32, pace: 0.984 },
+    { code: 'RUS', color: '#00d2be', accent: '#ffffff', gridZ: 1620, offset: -0.32, pace: 0.980 },
+    { code: 'ALO', color: '#006f62', accent: '#cedc00', gridZ: 1440, offset:  0.32, pace: 0.976 },
+    { code: 'GAS', color: '#0090ff', accent: '#ff69b4', gridZ: 1260, offset: -0.32, pace: 0.972 }
+];
+
+function spawnCars() {
+    cars = [];
+    const diff = DIFFICULTY_SETTINGS[currentDifficulty] || DIFFICULTY_SETTINGS.normal;
+    const botHp = diff.botMaxHp;
+
+    RIVAL_TEAMS.forEach((team, idx) => {
+        cars.push({
+            id: idx,
+            code: team.code,
+            color: team.color,
+            accent: team.accent,
+            z: team.gridZ,
+            totalDist: team.gridZ,
+            offset: team.offset,
+            targetOffset: team.offset,
+            speed: 0,
+            basePace: team.pace,
+            hp: botHp,
+            maxHp: botHp,
+            eliminated: false,
+            drsOpen: false,
+            laneTimer: 1.5 + idx * 0.4,
+            hitFlash: 0
+        });
+    });
+}
+
+function findSegment(z) {
+    return segments[Math.floor(z / SEGMENT_LENGTH) % segments.length];
+}
+
+// --- Projection & Rendering Helpers ---
+function project(p, cameraX, cameraY, cameraZ, cameraDepth, width, height, roadWidth) {
+    p.camera.x = (p.world.x || 0) - cameraX;
+    p.camera.y = (p.world.y || 0) - cameraY;
+    p.camera.z = (p.world.z || 0) - cameraZ;
+    p.screen.scale = cameraDepth / Math.max(1, p.camera.z);
+    p.screen.x = Math.round((width / 2) + (p.screen.scale * p.camera.x * width / 2));
+    p.screen.y = Math.round((height / 2) - (p.screen.scale * p.camera.y * height / 2));
+    p.screen.w = Math.round((p.screen.scale * roadWidth * width / 2));
+}
+
+function drawPolygon(x1, y1, x2, y2, x3, y3, x4, y4, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x3, y3);
+    ctx.lineTo(x4, y4);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function drawCircuitSkyline(w, h, segIdx) {
+    const horizonY = h * 0.56;
+    const parallax = (segIdx * 3.5) % w;
+
+    // 1. Distant Stadium Bowl & Grand Prix Hills
+    ctx.fillStyle = currentTrackId === 'monaco' ? '#0b132b' : '#132038';
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    for (let sx = -w; sx <= w * 2; sx += 160) {
+        const px = sx - parallax;
+        const peakH = 38 + Math.abs(Math.sin(sx * 0.008)) * 45;
+        ctx.lineTo(px + 80, horizonY - peakH);
+        ctx.lineTo(px + 160, horizonY);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. Continuous F1 Circuit Horizon Grandstands, Paddock Buildings & VIP Towers
+    for (let sx = -w; sx <= w * 2; sx += 220) {
+        const bx = sx - parallax;
+        const blockType = Math.abs(Math.floor(sx / 220)) % 3;
+
+        if (blockType === 0) {
+            const gw = 175;
+            const gh = 34;
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(bx, horizonY - gh, gw, gh);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.moveTo(bx - 8, horizonY - gh);
+            ctx.lineTo(bx + gw + 8, horizonY - gh - 6);
+            ctx.lineTo(bx + gw + 4, horizonY - gh + 4);
+            ctx.lineTo(bx - 4, horizonY - gh + 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#e10600';
+            ctx.fillRect(bx, horizonY - gh + 8, gw, 4);
+            for (let lx = bx + 12; lx < bx + gw - 10; lx += 18) {
+                ctx.fillStyle = 'rgba(254, 240, 138, 0.65)';
+                ctx.fillRect(lx, horizonY - gh + 16, 8, 4);
+            }
+        } else if (blockType === 1) {
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(bx + 20, horizonY - 46, 95, 46);
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(bx + 26, horizonY - 38, 83, 10);
+            ctx.fillRect(bx + 26, horizonY - 22, 83, 8);
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(bx + 125, horizonY - 68, 28, 68);
+            ctx.fillStyle = '#e10600';
+            ctx.fillRect(bx + 122, horizonY - 72, 34, 6);
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(bx + 128, horizonY - 62, 22, 12);
+        } else {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(bx + 10, horizonY - 20, 160, 20);
+            ctx.fillStyle = '#e10600';
+            ctx.fillRect(bx + 10, horizonY - 20, 160, 4);
+            for (const offset of [35, 135]) {
+                ctx.fillStyle = '#64748b';
+                ctx.fillRect(bx + offset, horizonY - 62, 4, 42);
+                ctx.fillStyle = '#fef9c3';
+                ctx.shadowColor = '#fef08a';
+                ctx.shadowBlur = 10;
+                ctx.fillRect(bx + offset - 8, horizonY - 68, 20, 8);
+                ctx.shadowBlur = 0;
+            }
+        }
+    }
+
+    // 3. Iconic F1 Circuit Observation Ferris Wheel on Horizon
+    const wheelX = ((w * 0.78 - parallax * 0.5) % w + w) % w;
+    const wheelY = horizonY - 48;
+    const wheelR = 40;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(wheelX, wheelY, wheelR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(wheelX, wheelY, wheelR * 0.65, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(wheelX - 20, horizonY);
+    ctx.lineTo(wheelX, wheelY);
+    ctx.lineTo(wheelX + 20, horizonY);
+    ctx.stroke();
+}
+
+function drawSegment(seg, trackCfg) {
+    const x1 = seg.p1.screen.x, y1 = seg.p1.screen.y, w1 = seg.p1.screen.w;
+    const x2 = seg.p2.screen.x, y2 = seg.p2.screen.y, w2 = seg.p2.screen.w;
+
+    // 1. Grass / Runoff Area
+    ctx.fillStyle = seg.color === 'dark' ? trackCfg.grassDark : trackCfg.grassLight;
+    ctx.fillRect(0, y2, canvas.width, y1 - y2);
+
+    // 2. Trackside Runoff & Red-White Barriers
+    const b1 = w1 * 1.42;
+    const b2 = w2 * 1.42;
+    drawPolygon(x1 - b1, y1, x1 + b1, y1, x2 + b2, y2, x2 - b2, y2, '#3b4252');
+
+    const barrierColor = seg.color === 'dark' ? '#e10600' : '#f1f5f9';
+    const bh1 = Math.max(2, w1 * 0.045);
+    const bh2 = Math.max(2, w2 * 0.045);
+    drawPolygon(x1 - b1, y1, x1 - b1, y1 - bh1, x2 - b2, y2 - bh2, x2 - b2, y2, barrierColor);
+    drawPolygon(x1 + b1, y1, x1 + b1, y1 - bh1, x2 + b2, y2 - bh2, x2 + b2, y2, barrierColor);
+
+    // 3. Rumble Curbs
+    const r1 = w1 * 1.12;
+    const r2 = w2 * 1.12;
+    const curbColor = seg.color === 'dark' ? '#e10600' : '#ffffff';
+    drawPolygon(x1 - r1, y1, x1 - w1, y1, x2 - w2, y2, x2 - r2, y2, curbColor);
+    drawPolygon(x1 + w1, y1, x1 + r1, y1, x2 + r2, y2, x2 + w2, y2, curbColor);
+
+    // 4. Asphalt Track Surface
+    const roadColor = seg.color === 'dark' ? trackCfg.roadDark : trackCfg.roadLight;
+    drawPolygon(x1 - w1, y1, x1 + w1, y1, x2 + w2, y2, x2 - w2, y2, roadColor);
+
+    // 5. White Track Edge Lines
+    const edge1 = w1 * 0.03;
+    const edge2 = w2 * 0.03;
+    drawPolygon(x1 - w1, y1, x1 - w1 + edge1, y1, x2 - w2 + edge2, y2, x2 - w2, y2, 'rgba(255,255,255,0.75)');
+    drawPolygon(x1 + w1 - edge1, y1, x1 + w1, y1, x2 + w2, y2, x2 + w2 - edge2, y2, 'rgba(255,255,255,0.75)');
+
+    // 6. Start / Finish Line Checkered Pattern (Segment 1 & 2)
+    if (seg.index === 1 || seg.index === 2) {
+        const cols = 12;
+        for (let c = 0; c < cols; c++) {
+            const isWhite = (c + seg.index) % 2 === 0;
+            const lx1 = x1 - w1 + (2 * w1 * c / cols);
+            const rx1 = x1 - w1 + (2 * w1 * (c + 1) / cols);
+            const lx2 = x2 - w2 + (2 * w2 * c / cols);
+            const rx2 = x2 - w2 + (2 * w2 * (c + 1) / cols);
+            drawPolygon(lx1, y1, rx1, y1, rx2, y2, lx2, y2, isWhite ? '#ffffff' : '#111111');
+        }
+    } else if (seg.index >= 4 && seg.index <= 14 && seg.index % 2 === 0) {
+        // Starting Grid White Boxes
+        const isLeftSlot = (seg.index / 2) % 2 === 0;
+        const slotCenter1 = x1 + (isLeftSlot ? -0.32 : 0.32) * w1;
+        const slotCenter2 = x2 + (isLeftSlot ? -0.32 : 0.32) * w2;
+        const sw1 = w1 * 0.16;
+        const sw2 = w2 * 0.16;
+        drawPolygon(slotCenter1 - sw1, y1, slotCenter1 + sw1, y1, slotCenter2 + sw2, y2, slotCenter2 - sw2, y2, 'rgba(255,255,255,0.45)');
+    } else if (seg.color === 'light') {
+        // Subtle Racing Lane Dashes
+        const lw1 = w1 * 0.015;
+        const lw2 = w2 * 0.015;
+        for (const lane of [-0.33, 0.33]) {
+            const cx1 = x1 + w1 * lane;
+            const cx2 = x2 + w2 * lane;
+            drawPolygon(cx1 - lw1, y1, cx1 + lw1, y1, cx2 + lw2, y2, cx2 - lw2, y2, 'rgba(255,255,255,0.18)');
+        }
+    }
+}
+
+function drawSprite(type, x, y, roadHalfW, clipY) {
+    if (y >= clipY || roadHalfW < 4) return;
+    const s = roadHalfW / 600;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, canvas.width, clipY);
+    ctx.clip();
+
+    if (type === 'race_control_tower') {
+        const tw = Math.max(24, 150 * s);
+        const th = Math.max(40, 340 * s);
+        const tx = x - tw / 2;
+        const ty = y - th;
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(tx, ty, tw, th);
+        ctx.fillStyle = '#e10600';
+        ctx.fillRect(tx - tw * 0.08, ty, tw * 1.16, th * 0.12);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(tx + tw * 0.1, ty + th * 0.16, tw * 0.8, th * 0.22);
+
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(tx + tw * 0.2, ty + th * 0.44, tw * 0.6, th * 0.48);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = `bold ${Math.max(8, Math.round(24 * s))}px "Chakra Petch", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('F1 GP', x, ty + th * 0.62);
+    } else if (type === 'finish_gantry' || type === 'sponsor_bridge') {
+        const span = roadHalfW * 2.35;
+        const pillarW = Math.max(6, 26 * s);
+        const bridgeH = Math.max(18, 175 * s);
+        const bannerH = Math.max(10, 44 * s);
+        const leftX = x - span / 2;
+        const rightX = x + span / 2 - pillarW;
+        const topY = y - bridgeH;
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(leftX, topY, pillarW, bridgeH);
+        ctx.fillRect(rightX, topY, pillarW, bridgeH);
+
+        ctx.fillStyle = type === 'finish_gantry' ? '#0f172a' : '#e10600';
+        ctx.fillRect(leftX, topY, span, bannerH);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1, 2 * s);
+        ctx.strokeRect(leftX, topY, span, bannerH);
+
+        if (roadHalfW > 55) {
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `bold ${Math.max(9, Math.round(22 * s))}px "Chakra Petch", sans-serif`;
+            ctx.textAlign = 'center';
+            const label = type === 'finish_gantry'
+                ? (currentLap >= TOTAL_LAPS ? '🏁 FINISH LINE • FINAL LAP 🏁' : `🏁 START / FINISH • LAP ${currentLap}/${TOTAL_LAPS} 🏁`)
+                : 'APEX F1 GRAND PRIX';
+            ctx.fillText(label, x, topY + bannerH * 0.68);
+        }
+    } else if (type === 'pit_garage') {
+        const gw = Math.max(20, 210 * s);
+        const gh = Math.max(14, 110 * s);
+        const gx = x - gw / 2;
+        const gy = y - gh;
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(gx, gy, gw, gh);
+        ctx.fillStyle = '#e10600';
+        ctx.fillRect(gx, gy, gw, gh * 0.22);
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(gx + gw * 0.14, gy + gh * 0.35, gw * 0.72, gh * 0.65);
+    } else if (type === 'grandstand') {
+        const sw = Math.max(24, 240 * s);
+        const sh = Math.max(16, 130 * s);
+        const sx = x - sw / 2;
+        const sy = y - sh;
+
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(sx, sy + sh * 0.2, sw, sh * 0.8);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(sx - sw * 0.05, sy, sw * 1.1, sh * 0.18);
+        ctx.fillStyle = '#e10600';
+        ctx.fillRect(sx, sy + sh * 0.35, sw, sh * 0.12);
+    } else if (type === 'floodlight') {
+        const poleW = Math.max(2, 7 * s);
+        const poleH = Math.max(20, 210 * s);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x - poleW / 2, y - poleH, poleW, poleH);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(x - poleW * 2.5, y - poleH - poleW * 1.5, poleW * 5, poleW * 2);
+    } else if (type === 'f1_board') {
+        const bw = Math.max(12, 65 * s);
+        const bh = Math.max(8, 36 * s);
+        ctx.fillStyle = '#e10600';
+        ctx.fillRect(x - bw / 2, y - bh, bw, bh);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1, 2 * s);
+        ctx.strokeRect(x - bw / 2, y - bh, bw, bh);
+    }
+
+    ctx.restore();
+}
+
+function drawF1Car(x, y, scale, bodyColor, accentColor, steer, isPlayer, drsOpen, tagCode, hpRatio = 1, eliminated = false) {
+    const w = 220 * scale;
+    const h = 115 * scale;
+    if (w < 3) return;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Shadow under car
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w * 0.54, h * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rear Tires
+    const tireW = w * 0.21;
+    const tireH = h * 0.44;
+    ctx.fillStyle = '#11141a';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.50, -tireH, tireW, tireH, 4 * scale);
+    ctx.roundRect(w * 0.29, -tireH, tireW, tireH, 4 * scale);
+    ctx.fill();
+
+    // Tire Red Soft Compound Stripe
+    ctx.strokeStyle = '#ff1e1e';
+    ctx.lineWidth = Math.max(1, 2.5 * scale);
+    ctx.strokeRect(-w * 0.47, -tireH * 0.85, tireW * 0.7, tireH * 0.7);
+    ctx.strokeRect(w * 0.32, -tireH * 0.85, tireW * 0.7, tireH * 0.7);
+
+    // Diffuser & Rear Crash Structure
+    ctx.fillStyle = '#1e2430';
+    ctx.fillRect(-w * 0.24, -h * 0.26, w * 0.48, h * 0.22);
+
+    // Rain / ERS Blinking Rear Light
+    ctx.fillStyle = eliminated ? '#444' : (Math.floor(Date.now() / 120) % 2 === 0 ? '#ff0000' : '#7f0000');
+    ctx.fillRect(-w * 0.04, -h * 0.23, w * 0.08, h * 0.11);
+
+    // Sidepods & Engine Cover
+    ctx.fillStyle = eliminated ? '#4b5563' : bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.34, -h * 0.24);
+    ctx.lineTo(-w * 0.22, -h * 0.62);
+    ctx.lineTo(w * 0.22, -h * 0.62);
+    ctx.lineTo(w * 0.34, -h * 0.24);
+    ctx.closePath();
+    ctx.fill();
+
+    // Accent Stripe & Airbox Intake
+    ctx.fillStyle = eliminated ? '#1f2937' : accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.14, -h * 0.56);
+    ctx.lineTo(0, -h * 0.84);
+    ctx.lineTo(w * 0.14, -h * 0.56);
+    ctx.closePath();
+    ctx.fill();
+
+    // Halo Cockpit & Driver Helmet
+    ctx.fillStyle = isPlayer ? '#fbbf24' : '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.68, w * 0.085, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = Math.max(1.5, 4 * scale);
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.63, w * 0.14, Math.PI, 0);
+    ctx.stroke();
+
+    // Rear Wing & DRS Flap
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(-w * 0.34, -h * 0.92, w * 0.04, h * 0.55);
+    ctx.fillRect(w * 0.30, -h * 0.92, w * 0.04, h * 0.55);
+
+    // Lower Wing Plane
+    ctx.fillStyle = eliminated ? '#374151' : bodyColor;
+    ctx.fillRect(-w * 0.36, -h * 0.82, w * 0.72, h * 0.09);
+
+    // Upper DRS Flap (Opens upward when DRS active)
+    const flapOffset = drsOpen ? -h * 0.11 : 0;
+    ctx.fillStyle = drsOpen ? '#00e5ff' : (eliminated ? '#6b7280' : accentColor);
+    ctx.fillRect(-w * 0.36, -h * 0.94 + flapOffset, w * 0.72, h * 0.08);
+
+    // Smoke effect if rival car is eliminated (HP = 0)
+    if (eliminated && w > 18) {
+        ctx.fillStyle = 'rgba(180, 185, 195, 0.55)';
+        const puff = Math.sin(Date.now() * 0.01) * 6 * scale;
+        ctx.beginPath();
+        ctx.arc(puff, -h * 1.05, w * 0.16, 0, Math.PI * 2);
+        ctx.arc(-puff, -h * 1.25, w * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Floating Driver Tag & HP Bar above Rival Cars
+    if (!isPlayer && tagCode && w > 14) {
+        const tagY = -h * 1.15;
+        const barW = Math.max(26, w * 0.52);
+        const barH = Math.max(3, 5 * scale);
+
+        // HP Bar background
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(-barW / 2, tagY - barH - 2, barW, barH);
+
+        // HP Bar fill
+        const clampedHp = Math.max(0, Math.min(1, hpRatio));
+        ctx.fillStyle = eliminated ? '#6b7280' : (clampedHp > 0.5 ? '#22c55e' : (clampedHp > 0.25 ? '#f59e0b' : '#ef4444'));
+        ctx.fillRect(-barW / 2, tagY - barH - 2, barW * clampedHp, barH);
+
+        // Driver Code Label
+        const fontSize = Math.max(9, Math.round(18 * scale));
+        ctx.font = `bold ${fontSize}px "Chakra Petch", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = eliminated ? '#9ca3af' : '#ffffff';
+        ctx.fillText(eliminated ? `${tagCode} [OUT]` : tagCode, 0, tagY - barH - 5);
+    }
+
+    ctx.restore();
+}
+
+function drawCockpitOverlay(w, h) {
+    // Halo Center Pillar & Side Bars
+    ctx.save();
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = Math.max(14, w * 0.022);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, h);
+    ctx.lineTo(w * 0.5, h * 0.58);
+    ctx.moveTo(w * 0.12, h * 0.68);
+    ctx.quadraticCurveTo(w * 0.5, h * 0.52, w * 0.88, h * 0.68);
+    ctx.stroke();
+
+    // F1 Digital Steering Wheel
+    const wheelW = Math.min(300, w * 0.34);
+    const wheelH = wheelW * 0.52;
+    const wx = w * 0.5;
+    const wy = h - wheelH * 0.42;
+
+    ctx.translate(wx, wy);
+    ctx.rotate(steerAngle * 0.35);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = playerColor;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(-wheelW / 2, -wheelH / 2, wheelW, wheelH, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    // Telemetry Screen on Steering Wheel
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(-wheelW * 0.24, -wheelH * 0.34, wheelW * 0.48, wheelH * 0.48);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 18px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`G${currentGear}`, 0, -wheelH * 0.02);
+
+    ctx.restore();
+}
+
+function drawSparks() {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.vy += 0.35;
+        sp.life -= 0.05;
+        if (sp.life <= 0) {
+            sparks.splice(i, 1);
+            continue;
+        }
+        ctx.fillStyle = `rgba(255, ${Math.floor(180 + Math.random() * 75)}, 40, ${sp.life})`;
+        ctx.fillRect(sp.x, sp.y, 4, 4);
+    }
+}
+
+function spawnSparkBurst(screenX, screenY, count = 14) {
+    for (let i = 0; i < count; i++) {
+        sparks.push({
+            x: screenX + (Math.random() - 0.5) * 30,
+            y: screenY - 10 + (Math.random() - 0.5) * 20,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -Math.random() * 9 - 2,
+            life: 1.0
+        });
+    }
+}
+
+function drawRearProximityRadar(w, h, playerZ) {
+    const camMode = CAMERA_MODES[currentCameraIndex];
+    const playerWorldZ = position + camMode.playerZOffset;
+
+    for (const car of cars) {
+        if (car.eliminated) continue;
+        let dz = car.z - (playerWorldZ % trackLength);
+        if (dz > trackLength / 2) dz -= trackLength;
+        if (dz < -trackLength / 2) dz += trackLength;
+
+        if (dz < -60 && dz > -1600) {
+            const indicatorX = (w / 2) + (car.offset * w * 0.32);
+            const clampedX = Math.max(40, Math.min(w - 40, indicatorX));
+            ctx.fillStyle = car.color;
+            ctx.beginPath();
+            ctx.moveTo(clampedX, h - 14);
+            ctx.lineTo(clampedX - 10, h - 28);
+            ctx.lineTo(clampedX + 10, h - 28);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 11px "Chakra Petch", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(car.code, clampedX, h - 32);
+        }
+    }
+}
+
+function renderMinimap() {
+    if (minimapPoints.length === 0) return;
+    const mw = minimapCanvas.width;
+    const mh = minimapCanvas.height;
+    minimapCtx.clearRect(0, 0, mw, mh);
+
+    const pad = 14;
+    const rangeX = minimapBounds.maxX - minimapBounds.minX;
+    const rangeY = minimapBounds.maxY - minimapBounds.minY;
+    const scale = Math.min((mw - pad * 2) / rangeX, (mh - pad * 2) / rangeY);
+    const offsetX = (mw - rangeX * scale) / 2 - minimapBounds.minX * scale;
+    const offsetY = (mh - rangeY * scale) / 2 - minimapBounds.minY * scale;
+
+    // Track outline
+    minimapCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    minimapCtx.lineWidth = 4;
+    minimapCtx.beginPath();
+    minimapPoints.forEach((pt, idx) => {
+        const px = pt.x * scale + offsetX;
+        const py = pt.y * scale + offsetY;
+        if (idx === 0) minimapCtx.moveTo(px, py);
+        else minimapCtx.lineTo(px, py);
+    });
+    minimapCtx.closePath();
+    minimapCtx.stroke();
+
+    // Finish line marker
+    const startPt = minimapPoints[0];
+    minimapCtx.fillStyle = '#ffffff';
+    minimapCtx.fillRect(startPt.x * scale + offsetX - 4, startPt.y * scale + offsetY - 4, 8, 8);
+
+    // Rival dots
+    for (const car of cars) {
+        const segIdx = Math.floor((car.z % trackLength) / SEGMENT_LENGTH) % minimapPoints.length;
+        const pt = minimapPoints[segIdx];
+        if (!pt) continue;
+        minimapCtx.fillStyle = car.eliminated ? '#6b7280' : car.color;
+        minimapCtx.beginPath();
+        minimapCtx.arc(pt.x * scale + offsetX, pt.y * scale + offsetY, 3.2, 0, Math.PI * 2);
+        minimapCtx.fill();
+    }
+
+    // Player dot
+    const camMode = CAMERA_MODES[currentCameraIndex];
+    const pIdx = Math.floor(((position + camMode.playerZOffset) % trackLength) / SEGMENT_LENGTH) % minimapPoints.length;
+    const pPt = minimapPoints[pIdx];
+    if (pPt) {
+        minimapCtx.fillStyle = '#fbbf24';
+        minimapCtx.beginPath();
+        minimapCtx.arc(pPt.x * scale + offsetX, pPt.y * scale + offsetY, 4.8, 0, Math.PI * 2);
+        minimapCtx.fill();
+        minimapCtx.strokeStyle = '#000000';
+        minimapCtx.lineWidth = 1.5;
+        minimapCtx.stroke();
+    }
+}
+
+function updateTimingTower(standings) {
+    if (!timingTower) return;
+    timingTower.innerHTML = standings.map((entry, idx) => {
+        const pos = idx + 1;
+        const isMe = entry.isPlayer;
+        const rowClass = isMe
+            ? 'bg-red-600/35 text-amber-300 font-bold px-1.5 py-0.5 rounded'
+            : (entry.eliminated ? 'text-gray-500 line-through px-1.5' : 'text-gray-200 px-1.5');
+        const hpStatus = entry.eliminated ? 'OUT' : `${Math.ceil(entry.hp)}HP`;
+        return `
+            <div class="flex justify-between items-center ${rowClass}">
+                <span class="flex items-center gap-1.5">
+                    <span class="w-4 text-right text-gray-400">${pos}</span>
+                    <span class="inline-block w-2 h-2 rounded-full" style="background:${entry.color}"></span>
+                    <span>${entry.code}</span>
+                </span>
+                <span class="text-[9px] text-gray-400">${hpStatus}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function formatTime(sec) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+}
+
+// --- Main Physics & AI Update Loop ---
+function update(dt) {
+    if (gameState !== 'RACING' && gameState !== 'COUNTDOWN') return;
+
+    const diff = DIFFICULTY_SETTINGS[currentDifficulty] || DIFFICULTY_SETTINGS.normal;
+    const carSpec = CAR_SPECS[currentCarId] || CAR_SPECS.scuderia;
+    const camMode = CAMERA_MODES[currentCameraIndex];
+
+    if (collisionCooldown > 0) collisionCooldown -= dt;
+    if (cameraShake > 0) cameraShake = Math.max(0, cameraShake - dt * 28);
+
+    // Update AI Rival Cars
+    for (const car of cars) {
+        if (car.hitFlash > 0) car.hitFlash = Math.max(0, car.hitFlash - dt * 4);
+
+        if (car.eliminated) {
+            car.speed = Math.max(0, car.speed - maxSpeed * 0.4 * dt);
+            car.offset += (0.88 - car.offset) * 1.5 * dt;
+            car.z = (car.z + car.speed * dt) % trackLength;
+            continue;
+        }
+
+        if (gameState === 'RACING') {
+            const distGap = (totalDistance + camMode.playerZOffset) - car.totalDist;
+            const rubberBand = distGap > 1800 ? 1.07 : (distGap < -2800 ? 0.94 : 1.0);
+            car.drsOpen = distGap > 600 && distGap < 3200;
+
+            const targetCarSpeed = maxSpeed * car.basePace * diff.aiSpeedMult * rubberBand * (car.drsOpen ? (1 + diff.aiDrsBonus) : 1);
+            const carAccel = accel * diff.aiAccelMult;
+
+            if (car.speed < targetCarSpeed) {
+                car.speed = Math.min(targetCarSpeed, car.speed + carAccel * dt);
+            } else {
+                car.speed = Math.max(targetCarSpeed, car.speed - accel * 0.6 * dt);
+            }
+
+            car.laneTimer -= dt;
+            if (car.laneTimer <= 0) {
+                car.laneTimer = 1.6 + Math.random() * 2.2;
+                car.targetOffset = (Math.random() * 1.3 - 0.65);
+            }
+            car.offset += (car.targetOffset - car.offset) * 1.8 * dt;
+
+            const stepZ = car.speed * dt;
+            car.z = (car.z + stepZ) % trackLength;
+            car.totalDist += stepZ;
+        }
+    }
+
+    // Player Movement during RACING
+    if (gameState === 'RACING') {
+        raceTime += dt;
+        currentLapTime += dt;
+
+        // ERS & DRS Logic
+        if (keys.drs && ersCharge > 2 && speed > maxSpeed * 0.35) {
+            drsActive = true;
+            ersCharge = Math.max(0, ersCharge - 26 * dt);
+        } else {
+            drsActive = false;
+            ersCharge = Math.min(100, ersCharge + 9 * diff.ersRegenMult * carSpec.ersRegenMult * dt);
+        }
+
+        const effectiveMaxSpeed = (drsActive ? drsMaxSpeed : maxSpeed) * carSpec.speedMult;
+        let gearAccelBonus = 1.0;
+
+        // Gear & RPM Calculation
+        const speedRatio = Math.max(0, speed / effectiveMaxSpeed);
+        if (transmissionMode === 'auto') {
+            currentGear = Math.min(8, Math.max(1, Math.floor(speedRatio * 7.8) + 1));
+            engineRpm = ((speedRatio * 7.8) % 1) * 0.65 + 0.32;
+            if (speed < 50) {
+                currentGear = 1;
+                engineRpm = 0.25;
+            }
+        } else {
+            const gearMinSpeed = ((currentGear - 1) / 8) * effectiveMaxSpeed * 0.85;
+            const gearMaxSpeed = (currentGear / 8) * effectiveMaxSpeed * 1.06;
+            engineRpm = Math.max(0.18, Math.min(1.0, (speed - gearMinSpeed * 0.6) / Math.max(400, gearMaxSpeed - gearMinSpeed * 0.6)));
+            if (engineRpm >= 0.62 && engineRpm <= 0.94) {
+                gearAccelBonus = 1.06;
+            } else if (speed > gearMaxSpeed) {
+                gearAccelBonus = 0.35;
+            }
+        }
+
+        // Acceleration / Braking
+        if (keys.up) {
+            speed += accel * carSpec.accelMult * gearAccelBonus * (drsActive ? 1.22 : 1.0) * dt;
+        } else if (keys.down) {
+            speed += breaking * dt;
+        } else {
+            speed += decel * dt;
+        }
+
+        // Steering & Centrifugal Curve Force
+        const playerSeg = findSegment(position + camMode.playerZOffset);
+        const speedPercent = speed / maxSpeed;
+        const steerSpeed = 2.15 * carSpec.gripMult * dt * Math.min(1.1, speedPercent + 0.25);
+
+        if (keys.left) {
+            playerX -= steerSpeed;
+            steerAngle = Math.max(-1, steerAngle - 8 * dt);
+        } else if (keys.right) {
+            playerX += steerSpeed;
+            steerAngle = Math.min(1, steerAngle + 8 * dt);
+        } else {
+            steerAngle *= Math.pow(0.05, dt);
+        }
+
+        playerX -= (speedPercent * speedPercent * playerSeg.curve * diff.curveForceMult / carSpec.gripMult) * dt;
+
+        // Off-road Penalty & Track Boundary
+        if ((playerX < -1.02 || playerX > 1.02) && speed > offRoadLimit) {
+            speed += offRoadDecel * dt;
+        }
+        playerX = Math.max(-1.28, Math.min(1.28, playerX));
+        speed = Math.max(0, Math.min(effectiveMaxSpeed, speed));
+
+        const stepDist = speed * dt;
+        position = (position + stepDist) % trackLength;
+        totalDistance += stepDist;
+
+        const kmh = Math.round((speed / maxSpeed) * 340);
+        if (kmh > topSpeedRecorded) topSpeedRecorded = kmh;
+
+        // Car-to-Car Collision Detection (Player vs 9 Rivals)
+        const playerWorldZ = (position + camMode.playerZOffset) % trackLength;
+        for (const car of cars) {
+            let dz = car.z - playerWorldZ;
+            if (dz > trackLength / 2) dz -= trackLength;
+            if (dz < -trackLength / 2) dz += trackLength;
+
+            const dx = Math.abs(playerX - car.offset);
+            if (Math.abs(dz) < 165 && dx < 0.26) {
+                const relSpeed = Math.max(1200, Math.abs(speed - car.speed));
+                const impactFactor = relSpeed / maxSpeed;
+
+                // Bounce & Separate Cars
+                if (dz >= 0) {
+                    car.speed = Math.max(car.speed, speed * 0.96);
+                    speed *= 0.84;
+                    car.z = (car.z + 95) % trackLength;
+                } else {
+                    speed = Math.max(speed, car.speed * 0.95);
+                    car.speed *= 0.85;
+                }
+
+                if (playerX < car.offset) {
+                    playerX -= 0.08;
+                    car.offset += 0.08;
+                } else {
+                    playerX += 0.08;
+                    car.offset -= 0.08;
+                }
+
+                if (collisionCooldown <= 0) {
+                    collisionCooldown = 0.28;
+                    cameraShake = 10 * Math.min(1.5, impactFactor + 0.4);
+                    playCrashSound(Math.min(1.4, impactFactor + 0.4));
+                    spawnSparkBurst(canvas.width * (0.5 + playerX * 0.3), canvas.height * 0.78, 16);
+
+                    // Apply HP Damage to Player & Bot
+                    const dmgToBot = Math.round((14 + impactFactor * 24) * carSpec.ramDamageMult);
+                    const dmgToPlayer = Math.round((10 + impactFactor * 18) * carSpec.armorMult);
+
+                    if (!car.eliminated) {
+                        car.hp = Math.max(0, car.hp - dmgToBot);
+                        car.hitFlash = 1.0;
+                        if (car.hp <= 0) {
+                            car.eliminated = true;
+                        }
+                    }
+
+                    playerHp = Math.max(0, playerHp - dmgToPlayer);
+                    if (playerHp <= 0) {
+                        finishRace(true);
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Lap Completion Check
+        const completedLaps = Math.floor((totalDistance + camMode.playerZOffset) / trackLength) + 1;
+        if (completedLaps > currentLap) {
+            if (currentLapTime < bestLapTime) bestLapTime = currentLapTime;
+            currentLapTime = 0;
+            currentLap = completedLaps;
+
+            if (currentLap > TOTAL_LAPS) {
+                finishRace(false);
+                return;
+            } else {
+                playBeep(880, 0.18, 'triangle');
+            }
+        }
+    }
+
+    // Calculate Live Standings (Player + 9 Rivals)
+    const standings = [
+        {
+            code: 'YOU',
+            color: playerColor,
+            dist: totalDistance + camMode.playerZOffset,
+            hp: playerHp,
+            eliminated: playerHp <= 0,
+            isPlayer: true
+        },
+        ...cars.map(c => ({
+            code: c.code,
+            color: c.color,
+            dist: c.totalDist,
+            hp: c.hp,
+            eliminated: c.eliminated,
+            isPlayer: false
+        }))
+    ].sort((a, b) => {
+        if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+        return b.dist - a.dist;
+    });
+
+    const playerRank = standings.findIndex(s => s.isPlayer) + 1;
+
+    // Update Telemetry HUD
+    hudPos.textContent = `P${playerRank}`;
+    hudLap.textContent = Math.min(TOTAL_LAPS, currentLap);
+    lapStatusBadge.textContent = `LAP ${Math.min(TOTAL_LAPS, currentLap)}/${TOTAL_LAPS}`;
+    hudTime.textContent = formatTime(raceTime);
+    hudGear.textContent = gameState === 'COUNTDOWN' ? 'N' : currentGear;
+    hudRpm.style.width = `${Math.round(engineRpm * 100)}%`;
+    hudRpm.className = `h-full transition-all duration-75 ${engineRpm > 0.88 ? 'bg-red-500' : (engineRpm > 0.65 ? 'bg-cyan-400' : 'bg-emerald-400')}`;
+    hudSpeed.textContent = Math.round((speed / maxSpeed) * 340);
+    hudErs.style.width = `${Math.round(ersCharge)}%`;
+
+    const hpPct = Math.max(0, Math.round((playerHp / playerMaxHp) * 100));
+    hudHpText.textContent = playerHp;
+    hudHp.style.width = `${hpPct}%`;
+    hudHp.className = `h-full transition-all duration-100 ${hpPct > 50 ? 'bg-gradient-to-r from-emerald-400 to-lime-400' : (hpPct > 25 ? 'bg-amber-400' : 'bg-red-500')}`;
+
+    if (drsActive) {
+        drsBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-500 text-black border border-cyan-300 drs-ready';
+    } else if (ersCharge > 15) {
+        drsBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/50';
+    } else {
+        drsBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-600';
+    }
+
+    updateTimingTower(standings);
+    renderMinimap();
+    updateEngineSound();
+}
+
+// --- Main Render Loop ---
+function render() {
+    const w = canvas.width;
+    const h = canvas.height;
+    const trackCfg = TRACK_CONFIGS[currentTrackId] || TRACK_CONFIGS.monza;
+    const camMode = CAMERA_MODES[currentCameraIndex];
+
+    ctx.save();
+    if (cameraShake > 0.1) {
+        ctx.translate((Math.random() - 0.5) * cameraShake, (Math.random() - 0.5) * cameraShake);
+    }
+
+    // 1. Sky Gradient
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.58);
+    skyGrad.addColorStop(0, trackCfg.skyTop);
+    skyGrad.addColorStop(0.65, trackCfg.skyMid);
+    skyGrad.addColorStop(1, trackCfg.skyHorizon);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Base Segment & F1 Stadium Horizon Skyline
+    const baseSegment = findSegment(position);
+    const basePercent = (position % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+    const playerSegment = findSegment(position + camMode.playerZOffset);
+    const playerPercent = ((position + camMode.playerZOffset) % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+    const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPercent;
+
+    drawCircuitSkyline(w, h, baseSegment.index + basePercent);
+
+    // Clear segment car buckets
+    for (let n = 0; n < DRAW_DISTANCE; n++) {
+        const seg = segments[(baseSegment.index + n) % segments.length];
+        seg.cars = [];
+    }
+
+    // Assign each rival car to its current track segment
+    for (const car of cars) {
+        const carSeg = findSegment(car.z);
+        carSeg.cars.push(car);
+    }
+
+    // 3. Project Road Segments Front-to-Back
+    let maxY = h;
+    let x = 0;
+    let dx = -(baseSegment.curve * basePercent);
+
+    for (let n = 0; n < DRAW_DISTANCE; n++) {
+        const seg = segments[(baseSegment.index + n) % segments.length];
+        const looped = seg.index < baseSegment.index;
+        const camZ = position - (looped ? trackLength : 0);
+
+        seg.p1.world.x = x;
+        seg.p2.world.x = x + dx;
+
+        project(seg.p1, playerX * ROAD_WIDTH, playerY + camMode.height, camZ, CAMERA_DEPTH, w, h, ROAD_WIDTH);
+        project(seg.p2, playerX * ROAD_WIDTH, playerY + camMode.height, camZ, CAMERA_DEPTH, w, h, ROAD_WIDTH);
+
+        x += dx;
+        dx += seg.curve;
+
+        seg.clip = maxY;
+        if (seg.p1.camera.z <= CAMERA_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxY) {
+            continue;
+        }
+
+        drawSegment(seg, trackCfg);
+        maxY = seg.p2.screen.y;
+    }
+
+    // 4. Render Trackside Sprites & Rival Cars Back-to-Front
+    for (let n = DRAW_DISTANCE - 1; n > 0; n--) {
+        const seg = segments[(baseSegment.index + n) % segments.length];
+        const segScale = seg.p1.screen.scale;
+        const roadHalfW = seg.p1.screen.w;
+
+        // Sprites (Gantries, Grandstands, Pit Garages, Floodlights)
+        for (const sp of seg.sprites) {
+            const spriteX = seg.p1.screen.x + (sp.offset * roadHalfW);
+            const spriteY = seg.p1.screen.y;
+            drawSprite(sp.source, spriteX, spriteY, roadHalfW, seg.clip);
+        }
+
+        // AI Rival Cars on this segment
+        for (const car of seg.cars) {
+            const carPercent = (car.z % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+            const carScale = seg.p1.screen.scale + (seg.p2.screen.scale - seg.p1.screen.scale) * carPercent;
+            const carX = (seg.p1.screen.x + (seg.p2.screen.x - seg.p1.screen.x) * carPercent) + (car.offset * roadHalfW);
+            const carY = seg.p1.screen.y + (seg.p2.screen.y - seg.p1.screen.y) * carPercent;
+
+            if (carY < seg.clip && carScale > 0) {
+                const renderScale = carScale * ROAD_WIDTH * (w / 2) * CAR_SCALE_FACTOR;
+                const bodyCol = car.hitFlash > 0.3 ? '#ffffff' : car.color;
+                drawF1Car(
+                    carX,
+                    carY,
+                    renderScale,
+                    bodyCol,
+                    car.accent,
+                    0,
+                    false,
+                    car.drsOpen,
+                    car.code,
+                    car.hp / car.maxHp,
+                    car.eliminated
+                );
+            }
+        }
+    }
+
+    // 5. Render Player Car or Cockpit View
+    if (camMode.id === 'COCKPIT') {
+        drawCockpitOverlay(w, h);
+    } else {
+        const playerScale = (CAMERA_DEPTH / camMode.playerZOffset) * ROAD_WIDTH * (w / 2) * CAR_SCALE_FACTOR;
+        const playerScreenY = h * (camMode.id === 'CHASE' ? 0.88 : 0.86);
+        drawF1Car(
+            w / 2,
+            playerScreenY,
+            playerScale,
+            playerColor,
+            playerAccent,
+            steerAngle,
+            true,
+            drsActive,
+            null,
+            playerHp / playerMaxHp,
+            false
+        );
+    }
+
+    // 6. Collision Sparks & Rear Proximity Radar
+    drawSparks();
+    drawRearProximityRadar(w, h, position);
+
+    ctx.restore();
+}
+
+// --- Race Lifecycle Management ---
+let countdownTimers = [];
+
+function clearCountdownTimers() {
+    countdownTimers.forEach(t => clearTimeout(t));
+    countdownTimers = [];
+}
+
+function startCountdown() {
+    clearCountdownTimers();
+    const carSpec = CAR_SPECS[currentCarId] || CAR_SPECS.scuderia;
+
+    buildTrack();
+    spawnCars();
+
+    position = 0;
+    playerX = 0.32; // P10 Starting Grid Slot
+    speed = 0;
+    currentLap = 1;
+    totalDistance = 0;
+    raceTime = 0;
+    currentLapTime = 0;
+    bestLapTime = Infinity;
+    topSpeedRecorded = 0;
+    ersCharge = 100;
+    drsActive = false;
+    steerAngle = 0;
+    currentGear = 1;
+    engineRpm = 0.25;
+    playerMaxHp = carSpec.maxHp;
+    playerHp = playerMaxHp;
+    sparks = [];
+
+    hudTransMode.textContent = transmissionMode.toUpperCase();
+    if (transmissionMode === 'manual') {
+        manualTouchGears.classList.remove('hidden');
+    } else {
+        manualTouchGears.classList.add('hidden');
+    }
+
+    menuScreen.classList.add('hidden');
+    resultScreen.classList.add('hidden');
+    hud.classList.remove('hidden');
+    minimapPanel.classList.remove('hidden');
+    touchControls.classList.remove('hidden');
+    topRightControls.classList.remove('hidden');
+    lightsContainer.classList.remove('hidden');
+
+    for (let i = 1; i <= 5; i++) {
+        document.getElementById(`light-${i}`).classList.remove('on');
+    }
+
+    gameState = 'COUNTDOWN';
+
+    for (let i = 1; i <= 5; i++) {
+        countdownTimers.push(setTimeout(() => {
+            document.getElementById(`light-${i}`).classList.add('on');
+            playBeep(440, 0.14, 'square');
+        }, i * 650));
+    }
+
+    const randomDelay = 3600 + Math.random() * 900;
+    countdownTimers.push(setTimeout(() => {
+        for (let i = 1; i <= 5; i++) {
+            document.getElementById(`light-${i}`).classList.remove('on');
+        }
+        playBeep(880, 0.3, 'sawtooth');
+        gameState = 'RACING';
+
+        setTimeout(() => {
+            lightsContainer.classList.add('hidden');
+        }, 700);
+    }, randomDelay));
+}
+
+function finishRace(isDnf = false) {
+    gameState = 'FINISHED';
+    clearCountdownTimers();
+
+    const camMode = CAMERA_MODES[currentCameraIndex];
+    const standings = [
+        { dist: totalDistance + camMode.playerZOffset, eliminated: isDnf, isPlayer: true },
+        ...cars.map(c => ({ dist: c.totalDist, eliminated: c.eliminated, isPlayer: false }))
+    ].sort((a, b) => {
+        if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+        return b.dist - a.dist;
+    });
+
+    const finalPos = isDnf ? 10 : standings.findIndex(s => s.isPlayer) + 1;
+    const diffLabel = (DIFFICULTY_SETTINGS[currentDifficulty] || DIFFICULTY_SETTINGS.normal).label;
+
+    document.getElementById('result-badge').textContent = isDnf
+        ? `💥 DNF • รถเสียหายหนัก (HP 0)`
+        : `🏁 CHECKERED FLAG • ${diffLabel}`;
+
+    document.getElementById('result-title').textContent = isDnf
+        ? 'ออกจากการแข่งขัน (DNF)'
+        : `เข้าเส้นชัยอันดับ P${finalPos}!`;
+
+    document.getElementById('result-subtitle').textContent = isDnf
+        ? 'รถของคุณชนจน HP หมดก่อนเข้าเส้นชัย ลองใหม่อีกครั้ง!'
+        : (finalPos === 1 ? 'ยอดเยี่ยม! คุณคว้าแชมป์สนามนี้ได้สำเร็จ!' : (finalPos <= 3 ? 'สุดยอด! คุณขึ้นโพเดียมสำเร็จ!' : 'จบการแข่งขันครบ 3 รอบแล้ว!'));
+
+    document.getElementById('res-pos').textContent = isDnf ? 'DNF' : `P${finalPos} / 10`;
+    document.getElementById('res-time').textContent = formatTime(raceTime);
+    document.getElementById('res-best-lap').textContent = bestLapTime === Infinity ? formatTime(raceTime / Math.max(1, currentLap)) : formatTime(bestLapTime);
+    document.getElementById('res-top-speed').textContent = `${topSpeedRecorded} KM/H`;
+
+    resultScreen.classList.remove('hidden');
+    if (!isDnf) {
+        playBeep(660, 0.15, 'triangle');
+        setTimeout(() => playBeep(880, 0.35, 'triangle'), 160);
+    }
+}
+
+// --- Input & UI Event Listeners ---
+window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+    }
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = true;
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = true;
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.drs = true;
+
+    if (!e.repeat && e.code === 'KeyE') shiftUp();
+    if (!e.repeat && e.code === 'KeyQ') shiftDown();
+    if (!e.repeat && e.code === 'KeyC') cycleCameraView();
+});
+
+window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = false;
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.drs = false;
+});
+
+function bindTouchButton(btnId, keyName) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    const press = (e) => {
+        e.preventDefault();
+        keys[keyName] = true;
+        btn.classList.add('active');
+    };
+    const release = (e) => {
+        e.preventDefault();
+        keys[keyName] = false;
+        btn.classList.remove('active');
+    };
+    btn.addEventListener('touchstart', press, { passive: false });
+    btn.addEventListener('touchend', release, { passive: false });
+    btn.addEventListener('touchcancel', release, { passive: false });
+    btn.addEventListener('mousedown', press);
+    btn.addEventListener('mouseup', release);
+    btn.addEventListener('mouseleave', release);
+}
+
+bindTouchButton('btn-left', 'left');
+bindTouchButton('btn-right', 'right');
+bindTouchButton('btn-gas', 'up');
+bindTouchButton('btn-brake', 'down');
+bindTouchButton('btn-drs', 'drs');
+
+document.getElementById('btn-shift-up').addEventListener('click', shiftUp);
+document.getElementById('btn-shift-down').addEventListener('click', shiftDown);
+
+// Track Selector Buttons
+document.querySelectorAll('.track-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.track-btn').forEach(b => {
+            b.classList.remove('active', 'border-2', 'border-cyan-400', 'bg-cyan-950/40');
+            b.classList.add('border', 'border-white/15', 'bg-white/5');
+        });
+        btn.classList.remove('border', 'border-white/15', 'bg-white/5');
+        btn.classList.add('active', 'border-2', 'border-cyan-400', 'bg-cyan-950/40');
+        currentTrackId = btn.dataset.track;
+        buildTrack();
+    });
+});
+
+// Car & Team Selector Buttons
+document.querySelectorAll('.team-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.team-btn').forEach(b => {
+            b.classList.remove('active', 'border-2', 'border-red-500', 'bg-red-950/40');
+            b.classList.add('border', 'border-white/15', 'bg-white/5');
+        });
+        btn.classList.remove('border', 'border-white/15', 'bg-white/5');
+        btn.classList.add('active', 'border-2', 'border-red-500', 'bg-red-950/40');
+        currentCarId = btn.dataset.car;
+        playerColor = btn.dataset.color;
+        playerAccent = btn.dataset.accent;
+    });
+});
+
+// Difficulty Selector Buttons
+document.querySelectorAll('.diff-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.diff-btn').forEach(b => {
+            b.classList.remove('active', 'border-2', 'border-amber-400', 'bg-amber-950/40');
+            b.classList.add('border', 'border-white/15', 'bg-white/5');
+        });
+        btn.classList.remove('border', 'border-white/15', 'bg-white/5');
+        btn.classList.add('active', 'border-2', 'border-amber-400', 'bg-amber-950/40');
+        currentDifficulty = btn.dataset.diff;
+    });
+});
+
+// Transmission Mode Selector Buttons
+document.querySelectorAll('.trans-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        document.querySelectorAll('.trans-btn').forEach(b => {
+            b.classList.remove('active', 'border-2', 'border-emerald-400', 'bg-emerald-950/40');
+            b.classList.add('border', 'border-white/15', 'bg-white/5');
+        });
+        btn.classList.remove('border', 'border-white/15', 'bg-white/5');
+        btn.classList.add('active', 'border-2', 'border-emerald-400', 'bg-emerald-950/40');
+        transmissionMode = btn.dataset.trans;
+    });
+});
+
+function cycleCameraView() {
+    currentCameraIndex = (currentCameraIndex + 1) % CAMERA_MODES.length;
+    cameraText.textContent = `มุมมอง: ${CAMERA_MODES[currentCameraIndex].label}`;
+}
+
+cameraToggleBtn.addEventListener('click', cycleCameraView);
+
+soundToggleBtn.addEventListener('click', async () => {
+    await initAudio();
+    soundEnabled = !soundEnabled;
+    document.getElementById('sound-icon').textContent = soundEnabled ? '🔊' : '🔇';
+    document.getElementById('sound-text').textContent = soundEnabled ? 'เสียง: เปิด' : 'เสียง: ปิด';
+});
+
+document.getElementById('start-btn').addEventListener('click', async () => {
+    await initAudio();
+    startCountdown();
+});
+
+document.getElementById('restart-btn').addEventListener('click', async () => {
+    await initAudio();
+    startCountdown();
+});
+
+function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+
+window.addEventListener('resize', resizeCanvas);
+
+// --- Main Animation Loop ---
+let lastTime = 0;
+
+function gameLoop(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+    const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
+    lastTime = timestamp;
+
+    update(dt);
+    render();
+
+    requestAnimationFrame(gameLoop);
+}
+
+window.onload = function () {
+    resizeCanvas();
+    buildTrack();
+    spawnCars();
+    requestAnimationFrame(gameLoop);
+};
+</script>
+</body>
+</html>
