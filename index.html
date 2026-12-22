@@ -449,6 +449,7 @@ const DRAW_DISTANCE = 260;
 const TOTAL_LAPS = 3;
 
 // 3 Camera Views Configuration
+const PLAYER_Z_OFFSET = 1080; // Fixed logical player Z offset (P10 slot: 180 units behind GAS at 1260)
 const CAR_SCALE_FACTOR = 0.00105; // Shared realistic F1 car scale relative to road width
 const CAMERA_MODES = [
     { id: 'TCAM', label: 'T-CAM (1/3)', height: 1050, playerZOffset: 1260 },
@@ -623,6 +624,8 @@ let audioInitialized = false;
 let engineOsc = null;
 let engineGain = null;
 let engineFilter = null;
+let shiftSynth = null;
+let crashSynth = null;
 
 async function initAudio() {
     if (audioInitialized) return;
@@ -635,6 +638,20 @@ async function initAudio() {
             frequency: 65
         }).connect(engineGain);
         engineOsc.start();
+
+        shiftSynth = new Tone.MembraneSynth({
+            pitchDecay: 0.02,
+            octaves: 2,
+            envelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.02 }
+        }).toDestination();
+        shiftSynth.volume.value = -8;
+
+        crashSynth = new Tone.NoiseSynth({
+            noise: { type: 'white' },
+            envelope: { attack: 0.005, decay: 0.16, sustain: 0, release: 0.05 }
+        }).toDestination();
+        crashSynth.volume.value = -6;
+
         audioInitialized = true;
     } catch (e) {
         console.warn('Audio init skipped:', e);
@@ -656,15 +673,9 @@ function updateEngineSound() {
 }
 
 function playShiftSound() {
-    if (!audioInitialized || !soundEnabled) return;
+    if (!audioInitialized || !soundEnabled || !shiftSynth) return;
     try {
-        const synth = new Tone.MembraneSynth({
-            pitchDecay: 0.02,
-            octaves: 2,
-            envelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.02 }
-        }).toDestination();
-        synth.volume.value = -8;
-        synth.triggerAttackRelease('G2', '32n');
+        shiftSynth.triggerAttackRelease('G2', '32n');
     } catch (e) {}
 }
 
@@ -675,18 +686,17 @@ function playBeep(freq = 520, duration = 0.12, type = 'sine') {
         osc.volume.value = -12;
         osc.start();
         osc.stop(`+${duration}`);
+        setTimeout(() => {
+            try { osc.dispose(); } catch (e) {}
+        }, Math.ceil((duration + 0.15) * 1000));
     } catch (e) {}
 }
 
 function playCrashSound(intensity = 1) {
-    if (!audioInitialized || !soundEnabled) return;
+    if (!audioInitialized || !soundEnabled || !crashSynth) return;
     try {
-        const noise = new Tone.NoiseSynth({
-            noise: { type: 'white' },
-            envelope: { attack: 0.005, decay: 0.16 * intensity, sustain: 0, release: 0.05 }
-        }).toDestination();
-        noise.volume.value = -6;
-        noise.triggerAttackRelease('16n');
+        crashSynth.envelope.decay = 0.16 * intensity;
+        crashSynth.triggerAttackRelease('16n');
     } catch (e) {}
 }
 
@@ -832,24 +842,39 @@ function buildMinimapGeometry() {
     let x = 0;
     let y = 0;
     let angle = -Math.PI / 2;
-    let minX = 0, maxX = 0, minY = 0, maxY = 0;
 
     for (let i = 0; i < segments.length; i++) {
         minimapPoints.push({ x, y });
         angle += segments[i].curve * 0.018;
         x += Math.cos(angle) * 4;
         y += Math.sin(angle) * 4;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+    }
+
+    // Smoothly close the loop so start/finish connects without a jagged shortcut line
+    const count = minimapPoints.length;
+    if (count > 1) {
+        const endX = x;
+        const endY = y;
+        for (let i = 0; i < count; i++) {
+            const t = i / count;
+            minimapPoints[i].x -= endX * t;
+            minimapPoints[i].y -= endY * t;
+        }
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const pt of minimapPoints) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
     }
 
     minimapBounds = {
-        minX,
-        maxX: Math.max(maxX, minX + 1),
-        minY,
-        maxY: Math.max(maxY, minY + 1)
+        minX: isFinite(minX) ? minX : 0,
+        maxX: isFinite(maxX) ? Math.max(maxX, minX + 1) : 1,
+        minY: isFinite(minY) ? minY : 0,
+        maxY: isFinite(maxY) ? Math.max(maxY, minY + 1) : 1
     };
 }
 
@@ -1055,14 +1080,32 @@ function drawSegment(seg, trackCfg) {
             const rx2 = x2 - w2 + (2 * w2 * (c + 1) / cols);
             drawPolygon(lx1, y1, rx1, y1, rx2, y2, lx2, y2, isWhite ? '#ffffff' : '#111111');
         }
-    } else if (seg.index >= 4 && seg.index <= 14 && seg.index % 2 === 0) {
-        // Starting Grid White Boxes
-        const isLeftSlot = (seg.index / 2) % 2 === 0;
-        const slotCenter1 = x1 + (isLeftSlot ? -0.32 : 0.32) * w1;
-        const slotCenter2 = x2 + (isLeftSlot ? -0.32 : 0.32) * w2;
-        const sw1 = w1 * 0.16;
-        const sw2 = w2 * 0.16;
-        drawPolygon(slotCenter1 - sw1, y1, slotCenter1 + sw1, y1, slotCenter2 + sw2, y2, slotCenter2 - sw2, y2, 'rgba(255,255,255,0.45)');
+    } else if (seg.index >= 4 && seg.index <= 14) {
+        // Starting Grid White Boxes (all 10 car slots matching RIVAL_TEAMS + Player)
+        const segStartZ = seg.index * SEGMENT_LENGTH;
+        const segEndZ = segStartZ + SEGMENT_LENGTH;
+        let drewBox = false;
+        for (let slotIdx = 0; slotIdx < 10; slotIdx++) {
+            const slotZ = 2700 - slotIdx * 180;
+            if (slotZ >= segStartZ && slotZ < segEndZ) {
+                const isLeftSlot = slotIdx % 2 === 0;
+                const slotCenter1 = x1 + (isLeftSlot ? -0.32 : 0.32) * w1;
+                const slotCenter2 = x2 + (isLeftSlot ? -0.32 : 0.32) * w2;
+                const sw1 = w1 * 0.16;
+                const sw2 = w2 * 0.16;
+                drawPolygon(slotCenter1 - sw1, y1, slotCenter1 + sw1, y1, slotCenter2 + sw2, y2, slotCenter2 - sw2, y2, 'rgba(255,255,255,0.45)');
+                drewBox = true;
+            }
+        }
+        if (!drewBox && seg.color === 'light') {
+            const lw1 = w1 * 0.015;
+            const lw2 = w2 * 0.015;
+            for (const lane of [-0.33, 0.33]) {
+                const cx1 = x1 + w1 * lane;
+                const cx2 = x2 + w2 * lane;
+                drawPolygon(cx1 - lw1, y1, cx1 + lw1, y1, cx2 + lw2, y2, cx2 - lw2, y2, 'rgba(255,255,255,0.18)');
+            }
+        }
     } else if (seg.color === 'light') {
         // Subtle Racing Lane Dashes
         const lw1 = w1 * 0.015;
@@ -1182,6 +1225,10 @@ function drawF1Car(x, y, scale, bodyColor, accentColor, steer, isPlayer, drsOpen
 
     ctx.save();
     ctx.translate(x, y);
+    if (steer !== 0) {
+        ctx.rotate(steer * 0.085);
+        ctx.translate(steer * w * 0.06, 0);
+    }
 
     // Shadow under car
     ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
@@ -1328,7 +1375,7 @@ function drawCockpitOverlay(w, h) {
     ctx.fillStyle = '#fbbf24';
     ctx.font = 'bold 18px "Chakra Petch", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`G${currentGear}`, 0, -wheelH * 0.02);
+    ctx.fillText(gameState === 'COUNTDOWN' ? 'N' : `G${currentGear}`, 0, -wheelH * 0.02);
 
     ctx.restore();
 }
@@ -1361,13 +1408,12 @@ function spawnSparkBurst(screenX, screenY, count = 14) {
     }
 }
 
-function drawRearProximityRadar(w, h, playerZ) {
-    const camMode = CAMERA_MODES[currentCameraIndex];
-    const playerWorldZ = position + camMode.playerZOffset;
+function drawRearProximityRadar(w, h) {
+    const playerWorldZ = (position + PLAYER_Z_OFFSET) % trackLength;
 
     for (const car of cars) {
         if (car.eliminated) continue;
-        let dz = car.z - (playerWorldZ % trackLength);
+        let dz = car.z - playerWorldZ;
         if (dz > trackLength / 2) dz -= trackLength;
         if (dz < -trackLength / 2) dz += trackLength;
 
@@ -1433,8 +1479,7 @@ function renderMinimap() {
     }
 
     // Player dot
-    const camMode = CAMERA_MODES[currentCameraIndex];
-    const pIdx = Math.floor(((position + camMode.playerZOffset) % trackLength) / SEGMENT_LENGTH) % minimapPoints.length;
+    const pIdx = Math.floor(((position + PLAYER_Z_OFFSET) % trackLength) / SEGMENT_LENGTH) % minimapPoints.length;
     const pPt = minimapPoints[pIdx];
     if (pPt) {
         minimapCtx.fillStyle = '#fbbf24';
@@ -1477,11 +1522,13 @@ function formatTime(sec) {
 
 // --- Main Physics & AI Update Loop ---
 function update(dt) {
-    if (gameState !== 'RACING' && gameState !== 'COUNTDOWN') return;
+    if (gameState !== 'RACING' && gameState !== 'COUNTDOWN') {
+        updateEngineSound();
+        return;
+    }
 
     const diff = DIFFICULTY_SETTINGS[currentDifficulty] || DIFFICULTY_SETTINGS.normal;
     const carSpec = CAR_SPECS[currentCarId] || CAR_SPECS.scuderia;
-    const camMode = CAMERA_MODES[currentCameraIndex];
 
     if (collisionCooldown > 0) collisionCooldown -= dt;
     if (cameraShake > 0) cameraShake = Math.max(0, cameraShake - dt * 28);
@@ -1492,13 +1539,15 @@ function update(dt) {
 
         if (car.eliminated) {
             car.speed = Math.max(0, car.speed - maxSpeed * 0.4 * dt);
-            car.offset += (0.88 - car.offset) * 1.5 * dt;
-            car.z = (car.z + car.speed * dt) % trackLength;
+            car.offset += (1.08 - car.offset) * 1.5 * dt;
+            const elimStep = car.speed * dt;
+            car.z = (car.z + elimStep) % trackLength;
+            car.totalDist += elimStep;
             continue;
         }
 
         if (gameState === 'RACING') {
-            const distGap = (totalDistance + camMode.playerZOffset) - car.totalDist;
+            const distGap = (totalDistance + PLAYER_Z_OFFSET) - car.totalDist;
             const rubberBand = distGap > 1800 ? 1.07 : (distGap < -2800 ? 0.94 : 1.0);
             car.drsOpen = distGap > 600 && distGap < 3200;
 
@@ -1571,7 +1620,7 @@ function update(dt) {
         }
 
         // Steering & Centrifugal Curve Force
-        const playerSeg = findSegment(position + camMode.playerZOffset);
+        const playerSeg = findSegment(position + PLAYER_Z_OFFSET);
         const speedPercent = speed / maxSpeed;
         const steerSpeed = 2.15 * carSpec.gripMult * dt * Math.min(1.1, speedPercent + 0.25);
 
@@ -1602,7 +1651,7 @@ function update(dt) {
         if (kmh > topSpeedRecorded) topSpeedRecorded = kmh;
 
         // Car-to-Car Collision Detection (Player vs 9 Rivals)
-        const playerWorldZ = (position + camMode.playerZOffset) % trackLength;
+        const playerWorldZ = (position + PLAYER_Z_OFFSET) % trackLength;
         for (const car of cars) {
             let dz = car.z - playerWorldZ;
             if (dz > trackLength / 2) dz -= trackLength;
@@ -1614,10 +1663,13 @@ function update(dt) {
                 const impactFactor = relSpeed / maxSpeed;
 
                 // Bounce & Separate Cars
-                if (dz >= 0) {
+                if (car.eliminated) {
+                    speed *= 0.88;
+                } else if (dz >= 0) {
                     car.speed = Math.max(car.speed, speed * 0.96);
                     speed *= 0.84;
                     car.z = (car.z + 95) % trackLength;
+                    car.totalDist += 95;
                 } else {
                     speed = Math.max(speed, car.speed * 0.95);
                     car.speed *= 0.85;
@@ -1625,10 +1677,10 @@ function update(dt) {
 
                 if (playerX < car.offset) {
                     playerX -= 0.08;
-                    car.offset += 0.08;
+                    if (!car.eliminated) car.offset += 0.08;
                 } else {
                     playerX += 0.08;
-                    car.offset -= 0.08;
+                    if (!car.eliminated) car.offset -= 0.08;
                 }
 
                 if (collisionCooldown <= 0) {
@@ -1659,7 +1711,7 @@ function update(dt) {
         }
 
         // Lap Completion Check
-        const completedLaps = Math.floor((totalDistance + camMode.playerZOffset) / trackLength) + 1;
+        const completedLaps = Math.floor((totalDistance + PLAYER_Z_OFFSET) / trackLength) + 1;
         if (completedLaps > currentLap) {
             if (currentLapTime < bestLapTime) bestLapTime = currentLapTime;
             currentLapTime = 0;
@@ -1679,7 +1731,7 @@ function update(dt) {
         {
             code: 'YOU',
             color: playerColor,
-            dist: totalDistance + camMode.playerZOffset,
+            dist: totalDistance + PLAYER_Z_OFFSET,
             hp: playerHp,
             eliminated: playerHp <= 0,
             isPlayer: true
@@ -1748,25 +1800,30 @@ function render() {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Base Segment & F1 Stadium Horizon Skyline
-    const baseSegment = findSegment(position);
-    const basePercent = (position % SEGMENT_LENGTH) / SEGMENT_LENGTH;
-    const playerSegment = findSegment(position + camMode.playerZOffset);
-    const playerPercent = ((position + camMode.playerZOffset) % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+    // 2. Base Segment & F1 Stadium Horizon Skyline (camera position decoupled from player logical Z)
+    const playerWorldZ = (position + PLAYER_Z_OFFSET) % trackLength;
+    const renderCamPos = (playerWorldZ - camMode.playerZOffset + trackLength) % trackLength;
+    const baseSegment = findSegment(renderCamPos);
+    const basePercent = (renderCamPos % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+    const playerSegment = findSegment(playerWorldZ);
+    const playerPercent = (playerWorldZ % SEGMENT_LENGTH) / SEGMENT_LENGTH;
     const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPercent;
 
     drawCircuitSkyline(w, h, baseSegment.index + basePercent);
 
-    // Clear segment car buckets
+    // Clear segment car buckets within visible range
     for (let n = 0; n < DRAW_DISTANCE; n++) {
         const seg = segments[(baseSegment.index + n) % segments.length];
         seg.cars = [];
     }
 
-    // Assign each rival car to its current track segment
+    // Assign only rival cars inside DRAW_DISTANCE (prevents unbounded array growth)
     for (const car of cars) {
-        const carSeg = findSegment(car.z);
-        carSeg.cars.push(car);
+        const carSegIdx = Math.floor(car.z / SEGMENT_LENGTH) % segments.length;
+        const relIdx = (carSegIdx - baseSegment.index + segments.length) % segments.length;
+        if (relIdx < DRAW_DISTANCE) {
+            segments[carSegIdx].cars.push(car);
+        }
     }
 
     // 3. Project Road Segments Front-to-Back
@@ -1777,7 +1834,7 @@ function render() {
     for (let n = 0; n < DRAW_DISTANCE; n++) {
         const seg = segments[(baseSegment.index + n) % segments.length];
         const looped = seg.index < baseSegment.index;
-        const camZ = position - (looped ? trackLength : 0);
+        const camZ = renderCamPos - (looped ? trackLength : 0);
 
         seg.p1.world.x = x;
         seg.p2.world.x = x + dx;
@@ -1800,7 +1857,7 @@ function render() {
     // 4. Render Trackside Sprites & Rival Cars Back-to-Front
     for (let n = DRAW_DISTANCE - 1; n > 0; n--) {
         const seg = segments[(baseSegment.index + n) % segments.length];
-        const segScale = seg.p1.screen.scale;
+        if (seg.p1.camera.z <= CAMERA_DEPTH) continue;
         const roadHalfW = seg.p1.screen.w;
 
         // Sprites (Gantries, Grandstands, Pit Garages, Floodlights)
@@ -1813,8 +1870,11 @@ function render() {
         // AI Rival Cars on this segment
         for (const car of seg.cars) {
             const carPercent = (car.z % SEGMENT_LENGTH) / SEGMENT_LENGTH;
+            const carCamZ = seg.p1.camera.z + (seg.p2.camera.z - seg.p1.camera.z) * carPercent;
+            if (carCamZ <= CAMERA_DEPTH) continue;
             const carScale = seg.p1.screen.scale + (seg.p2.screen.scale - seg.p1.screen.scale) * carPercent;
-            const carX = (seg.p1.screen.x + (seg.p2.screen.x - seg.p1.screen.x) * carPercent) + (car.offset * roadHalfW);
+            const carRoadHalfW = seg.p1.screen.w + (seg.p2.screen.w - seg.p1.screen.w) * carPercent;
+            const carX = (seg.p1.screen.x + (seg.p2.screen.x - seg.p1.screen.x) * carPercent) + (car.offset * carRoadHalfW);
             const carY = seg.p1.screen.y + (seg.p2.screen.y - seg.p1.screen.y) * carPercent;
 
             if (carY < seg.clip && carScale > 0) {
@@ -1860,13 +1920,22 @@ function render() {
 
     // 6. Collision Sparks & Rear Proximity Radar
     drawSparks();
-    drawRearProximityRadar(w, h, position);
+    drawRearProximityRadar(w, h);
 
     ctx.restore();
 }
 
 // --- Race Lifecycle Management ---
 let countdownTimers = [];
+
+function resetKeys() {
+    keys.left = false;
+    keys.right = false;
+    keys.up = false;
+    keys.down = false;
+    keys.drs = false;
+    document.querySelectorAll('.touch-btn.active').forEach(btn => btn.classList.remove('active'));
+}
 
 function clearCountdownTimers() {
     countdownTimers.forEach(t => clearTimeout(t));
@@ -1875,6 +1944,7 @@ function clearCountdownTimers() {
 
 function startCountdown() {
     clearCountdownTimers();
+    resetKeys();
     const carSpec = CAR_SPECS[currentCarId] || CAR_SPECS.scuderia;
 
     buildTrack();
@@ -1892,6 +1962,8 @@ function startCountdown() {
     ersCharge = 100;
     drsActive = false;
     steerAngle = 0;
+    cameraShake = 0;
+    collisionCooldown = 0;
     currentGear = 1;
     engineRpm = 0.25;
     playerMaxHp = carSpec.maxHp;
@@ -1934,19 +2006,20 @@ function startCountdown() {
         playBeep(880, 0.3, 'sawtooth');
         gameState = 'RACING';
 
-        setTimeout(() => {
+        countdownTimers.push(setTimeout(() => {
             lightsContainer.classList.add('hidden');
-        }, 700);
+        }, 700));
     }, randomDelay));
 }
 
 function finishRace(isDnf = false) {
     gameState = 'FINISHED';
     clearCountdownTimers();
+    resetKeys();
+    updateEngineSound();
 
-    const camMode = CAMERA_MODES[currentCameraIndex];
     const standings = [
-        { dist: totalDistance + camMode.playerZOffset, eliminated: isDnf, isPlayer: true },
+        { dist: totalDistance + PLAYER_Z_OFFSET, eliminated: isDnf, isPlayer: true },
         ...cars.map(c => ({ dist: c.totalDist, eliminated: c.eliminated, isPlayer: false }))
     ].sort((a, b) => {
         if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
@@ -1970,13 +2043,13 @@ function finishRace(isDnf = false) {
 
     document.getElementById('res-pos').textContent = isDnf ? 'DNF' : `P${finalPos} / 10`;
     document.getElementById('res-time').textContent = formatTime(raceTime);
-    document.getElementById('res-best-lap').textContent = bestLapTime === Infinity ? formatTime(raceTime / Math.max(1, currentLap)) : formatTime(bestLapTime);
+    document.getElementById('res-best-lap').textContent = bestLapTime === Infinity ? '--:--.-' : formatTime(bestLapTime);
     document.getElementById('res-top-speed').textContent = `${topSpeedRecorded} KM/H`;
 
     resultScreen.classList.remove('hidden');
     if (!isDnf) {
         playBeep(660, 0.15, 'triangle');
-        setTimeout(() => playBeep(880, 0.35, 'triangle'), 160);
+        countdownTimers.push(setTimeout(() => playBeep(880, 0.35, 'triangle'), 160));
     }
 }
 
@@ -2004,6 +2077,11 @@ window.addEventListener('keyup', (e) => {
     if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.drs = false;
 });
 
+window.addEventListener('blur', resetKeys);
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetKeys();
+});
+
 function bindTouchButton(btnId, keyName) {
     const btn = document.getElementById(btnId);
     if (!btn) return;
@@ -2022,7 +2100,9 @@ function bindTouchButton(btnId, keyName) {
     btn.addEventListener('touchcancel', release, { passive: false });
     btn.addEventListener('mousedown', press);
     btn.addEventListener('mouseup', release);
-    btn.addEventListener('mouseleave', release);
+    btn.addEventListener('mouseleave', (e) => {
+        if (btn.classList.contains('active')) release(e);
+    });
 }
 
 bindTouchButton('btn-left', 'left');
